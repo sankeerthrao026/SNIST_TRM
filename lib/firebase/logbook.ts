@@ -1,6 +1,28 @@
 import { firestoreInstance, isFirebaseConfigured } from './config';
 import { collection, addDoc, getDocs, deleteDoc, updateDoc, doc, query, orderBy, setDoc } from 'firebase/firestore';
 import { formatDisplayDateToIso } from '@/lib/utils/date';
+import {
+  enqueueOfflineOperation,
+  mergeLogbookWithPendingQueue,
+  mergeKhataWithPendingQueue,
+  type OfflineQueueItem,
+} from '@/lib/offline/sync-queue';
+
+function isClientOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function readCachedArray<T>(key: string): T[] | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RELATIVE_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -557,23 +579,19 @@ export async function fetchLogbookEntries(userId: string): Promise<LogbookEntry[
   const lowerId = userId.toLowerCase();
 
   // If Firestore configured and online, attempt to fetch from user's isolated subcollection (real users only)
-  if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
+  if (!isClientOffline() && isFirebaseConfigured && firestoreInstance && !isDemoUser) {
     try {
       const colRef = collection(firestoreInstance, `users/${userId}/logbook`);
       const q = query(colRef, orderBy('timestamp', 'desc'));
       const snapshot = await getDocs(q);
-      if (!snapshot.empty) {
-        const remote = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as LogbookEntry));
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(getStorageKey(userId), JSON.stringify(remote));
-        }
-        return remote;
-      }
-      // If Firestore collection is empty and this is a real user, return empty array
+      const remote = snapshot.empty
+        ? []
+        : snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as LogbookEntry));
+      const merged = mergeLogbookWithPendingQueue(userId, remote);
       if (typeof window !== 'undefined') {
-        localStorage.setItem(getStorageKey(userId), JSON.stringify([]));
+        localStorage.setItem(getStorageKey(userId), JSON.stringify(merged));
       }
-      return [];
+      return merged;
     } catch (e) {
       console.warn('Firestore fetch failed, using local storage cache:', e);
     }
@@ -588,7 +606,7 @@ export async function fetchLogbookEntries(userId: string): Promise<LogbookEntry[
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
           if (!isDemoUser) {
-            return parsed;
+            return mergeLogbookWithPendingQueue(userId, parsed);
           }
           const nowMs = Date.now();
           const thirtyDaysAgoMs = nowMs - 30 * DAY_MS;
@@ -597,16 +615,16 @@ export async function fetchLogbookEntries(userId: string): Promise<LogbookEntry[
             return t >= thirtyDaysAgoMs && t <= nowMs + DAY_MS;
           });
           if (hasRecentEntry) {
-            return parsed;
+            return mergeLogbookWithPendingQueue(userId, parsed);
           }
           // Stale demo cache (e.g., hardcoded old dates): fall through to refresh with relative dates
         }
       } catch (e) {}
     }
 
-    // Real users start with an empty logbook
+    // Real users start with an empty logbook (plus any pending offline additions)
     if (!isDemoUser) {
-      return [];
+      return mergeLogbookWithPendingQueue(userId, []);
     }
     
     // Seed appropriate demo entries only for demo personas
@@ -648,20 +666,31 @@ export async function addLogbookEntry(
   if (!userId) return newEntry;
   const isDemoUser = userId.startsWith('demo-') || userId.startsWith('demo_') || userId === 'demo-user';
 
-  if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
+  if (isClientOffline()) {
+    enqueueOfflineOperation(userId, {
+      kind: 'logbook_add',
+      entityId: newEntry.id,
+      payload: newEntry,
+    });
+  } else if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
     try {
       const colRef = collection(firestoreInstance, `users/${userId}/logbook`);
       const docRef = await addDoc(colRef, { ...entry });
       newEntry.id = docRef.id;
     } catch (e) {
-      console.warn('Firestore write failed, preserving to local storage:', e);
+      console.warn('Firestore write failed, preserving to local storage & offline queue:', e);
+      enqueueOfflineOperation(userId, {
+        kind: 'logbook_add',
+        entityId: newEntry.id,
+        payload: newEntry,
+      });
     }
   }
 
   if (typeof window !== 'undefined') {
     const key = getStorageKey(userId);
-    const current = await fetchLogbookEntries(userId);
-    const updated = [newEntry, ...current];
+    const current = readCachedArray<LogbookEntry>(key) ?? (await fetchLogbookEntries(userId));
+    const updated = [newEntry, ...current.filter((e) => e.id !== newEntry.id)];
     localStorage.setItem(key, JSON.stringify(updated));
   }
 
@@ -672,17 +701,28 @@ export async function deleteLogbookEntry(id: string, userId: string): Promise<vo
   if (!userId) return;
   const isDemoUser = userId.startsWith('demo-') || userId.startsWith('demo_') || userId === 'demo-user';
 
-  if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
+  if (isClientOffline()) {
+    enqueueOfflineOperation(userId, {
+      kind: 'logbook_delete',
+      entityId: id,
+      payload: { id },
+    });
+  } else if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
     try {
       await deleteDoc(doc(firestoreInstance, `users/${userId}/logbook`, id));
     } catch (e) {
-      console.warn('Firestore delete failed:', e);
+      console.warn('Firestore delete failed, queuing offline delete:', e);
+      enqueueOfflineOperation(userId, {
+        kind: 'logbook_delete',
+        entityId: id,
+        payload: { id },
+      });
     }
   }
 
   if (typeof window !== 'undefined') {
     const key = getStorageKey(userId);
-    const current = await fetchLogbookEntries(userId);
+    const current = readCachedArray<LogbookEntry>(key) ?? (await fetchLogbookEntries(userId));
     const updated = current.filter((e) => e.id !== id);
     localStorage.setItem(key, JSON.stringify(updated));
   }
@@ -692,18 +732,29 @@ export async function updateLogbookEntry(entry: LogbookEntry, userId: string): P
   if (!userId) return entry;
   const isDemoUser = userId.startsWith('demo-') || userId.startsWith('demo_') || userId === 'demo-user';
 
-  if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
+  if (isClientOffline()) {
+    enqueueOfflineOperation(userId, {
+      kind: 'logbook_update',
+      entityId: entry.id,
+      payload: entry,
+    });
+  } else if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
     try {
       const { id, ...fields } = entry;
       await updateDoc(doc(firestoreInstance, `users/${userId}/logbook`, id), fields);
     } catch (e) {
-      console.warn('Firestore update failed, preserving to local storage:', e);
+      console.warn('Firestore update failed, preserving to local storage & offline queue:', e);
+      enqueueOfflineOperation(userId, {
+        kind: 'logbook_update',
+        entityId: entry.id,
+        payload: entry,
+      });
     }
   }
 
   if (typeof window !== 'undefined') {
     const key = getStorageKey(userId);
-    const current = await fetchLogbookEntries(userId);
+    const current = readCachedArray<LogbookEntry>(key) ?? (await fetchLogbookEntries(userId));
     const updated = current.map((e) => (e.id === entry.id ? entry : e));
     localStorage.setItem(key, JSON.stringify(updated));
   }
@@ -722,23 +773,20 @@ export async function fetchKhataEntries(userId: string): Promise<KhataEntry[]> {
   const isDemoUser = userId.startsWith('demo-') || userId.startsWith('demo_') || userId === 'demo-user';
 
   // If Firestore configured and online, attempt to fetch from user's isolated khata subcollection (real users only)
-  if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
+  if (!isClientOffline() && isFirebaseConfigured && firestoreInstance && !isDemoUser) {
     try {
       const colRef = collection(firestoreInstance, `users/${userId}/khata`);
       const q = query(colRef, orderBy('timestamp', 'desc'));
       const snapshot = await getDocs(q);
-      if (!snapshot.empty) {
-        const remoteEntries = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as KhataEntry));
-        if (typeof window !== 'undefined') {
-          const key = getKhataStorageKey(userId);
-          localStorage.setItem(key, JSON.stringify(remoteEntries));
-        }
-        return remoteEntries;
-      }
+      const remoteEntries = snapshot.empty
+        ? []
+        : snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as KhataEntry));
+      const merged = mergeKhataWithPendingQueue(userId, remoteEntries);
       if (typeof window !== 'undefined') {
-        localStorage.setItem(getKhataStorageKey(userId), JSON.stringify([]));
+        const key = getKhataStorageKey(userId);
+        localStorage.setItem(key, JSON.stringify(merged));
       }
-      return [];
+      return merged;
     } catch (e) {
       console.warn('Firestore khata fetch failed, using local storage cache:', e);
     }
@@ -752,14 +800,14 @@ export async function fetchKhataEntries(userId: string): Promise<KhataEntry[]> {
     try {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed)) {
-        return parsed;
+        return mergeKhataWithPendingQueue(userId, parsed);
       }
     } catch (e) {
       console.warn('Failed to parse local khata:', e);
     }
   }
 
-  if (!isDemoUser) return [];
+  if (!isDemoUser) return mergeKhataWithPendingQueue(userId, []);
 
   localStorage.setItem(key, JSON.stringify(INITIAL_KHATA_ENTRIES));
   return INITIAL_KHATA_ENTRIES;
@@ -782,18 +830,29 @@ export async function saveKhataEntry(
   if (!userId) return newKhata;
   const isDemoUser = userId.startsWith('demo-') || userId.startsWith('demo_') || userId === 'demo-user';
 
-  if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
+  if (isClientOffline()) {
+    enqueueOfflineOperation(userId, {
+      kind: 'khata_add',
+      entityId: newKhata.id,
+      payload: newKhata,
+    });
+  } else if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
     try {
       const docRef = doc(firestoreInstance, `users/${userId}/khata`, newKhata.id);
       await setDoc(docRef, newKhata);
     } catch (e) {
-      console.warn('Firestore khata write failed, preserving to local storage:', e);
+      console.warn('Firestore khata write failed, preserving to local storage & offline queue:', e);
+      enqueueOfflineOperation(userId, {
+        kind: 'khata_add',
+        entityId: newKhata.id,
+        payload: newKhata,
+      });
     }
   }
 
   if (typeof window !== 'undefined') {
     const key = getKhataStorageKey(userId);
-    const current = await fetchKhataEntries(userId);
+    const current = readCachedArray<KhataEntry>(key) ?? (await fetchKhataEntries(userId));
     const updated = [newKhata, ...current.filter((k) => k.id !== newKhata.id)];
     localStorage.setItem(key, JSON.stringify(updated));
   }
@@ -811,7 +870,8 @@ export async function recordKhataPayment(
   if (!userId) return null;
   const isDemoUser = userId.startsWith('demo-') || userId.startsWith('demo_') || userId === 'demo-user';
 
-  const current = await fetchKhataEntries(userId);
+  const key = getKhataStorageKey(userId);
+  const current = readCachedArray<KhataEntry>(key) ?? (await fetchKhataEntries(userId));
   let updatedEntry: KhataEntry | null = null;
 
   const updated = current.map((k) => {
@@ -839,17 +899,29 @@ export async function recordKhataPayment(
     return k;
   });
 
-  if (updatedEntry && isFirebaseConfigured && firestoreInstance && !isDemoUser) {
-    try {
-      const docRef = doc(firestoreInstance, `users/${userId}/khata`, khataId);
-      await setDoc(docRef, updatedEntry, { merge: true });
-    } catch (e) {
-      console.warn('Firestore khata payment update failed:', e);
+  if (updatedEntry) {
+    if (isClientOffline()) {
+      enqueueOfflineOperation(userId, {
+        kind: 'khata_payment',
+        entityId: khataId,
+        payload: updatedEntry,
+      });
+    } else if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
+      try {
+        const docRef = doc(firestoreInstance, `users/${userId}/khata`, khataId);
+        await setDoc(docRef, updatedEntry, { merge: true });
+      } catch (e) {
+        console.warn('Firestore khata payment update failed, queuing offline payment:', e);
+        enqueueOfflineOperation(userId, {
+          kind: 'khata_payment',
+          entityId: khataId,
+          payload: updatedEntry,
+        });
+      }
     }
   }
 
   if (typeof window !== 'undefined') {
-    const key = getKhataStorageKey(userId);
     localStorage.setItem(key, JSON.stringify(updated));
   }
 
@@ -860,18 +932,29 @@ export async function updateKhataEntry(entry: KhataEntry, userId: string): Promi
   if (!userId) return entry;
   const isDemoUser = userId.startsWith('demo-') || userId.startsWith('demo_') || userId === 'demo-user';
 
-  if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
+  if (isClientOffline()) {
+    enqueueOfflineOperation(userId, {
+      kind: 'khata_payment',
+      entityId: entry.id,
+      payload: entry,
+    });
+  } else if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
     try {
       const docRef = doc(firestoreInstance, `users/${userId}/khata`, entry.id);
       await setDoc(docRef, entry, { merge: true });
     } catch (e) {
-      console.warn('Firestore khata update failed:', e);
+      console.warn('Firestore khata update failed, queuing offline update:', e);
+      enqueueOfflineOperation(userId, {
+        kind: 'khata_payment',
+        entityId: entry.id,
+        payload: entry,
+      });
     }
   }
 
   if (typeof window !== 'undefined') {
     const key = getKhataStorageKey(userId);
-    const current = await fetchKhataEntries(userId);
+    const current = readCachedArray<KhataEntry>(key) ?? (await fetchKhataEntries(userId));
     const updated = current.map((k) => (k.id === entry.id ? entry : k));
     localStorage.setItem(key, JSON.stringify(updated));
   }
@@ -882,19 +965,68 @@ export async function deleteKhataEntry(id: string, userId: string): Promise<void
   if (!userId) return;
   const isDemoUser = userId.startsWith('demo-') || userId.startsWith('demo_') || userId === 'demo-user';
 
-  if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
+  if (isClientOffline()) {
+    enqueueOfflineOperation(userId, {
+      kind: 'khata_delete',
+      entityId: id,
+      payload: { id },
+    });
+  } else if (isFirebaseConfigured && firestoreInstance && !isDemoUser) {
     try {
       await deleteDoc(doc(firestoreInstance, `users/${userId}/khata`, id));
     } catch (e) {
-      console.warn('Firestore khata delete failed:', e);
+      console.warn('Firestore khata delete failed, queuing offline delete:', e);
+      enqueueOfflineOperation(userId, {
+        kind: 'khata_delete',
+        entityId: id,
+        payload: { id },
+      });
     }
   }
 
   if (typeof window !== 'undefined') {
     const key = getKhataStorageKey(userId);
-    const current = await fetchKhataEntries(userId);
+    const current = readCachedArray<KhataEntry>(key) ?? (await fetchKhataEntries(userId));
     const updated = current.filter((k) => k.id !== id);
     localStorage.setItem(key, JSON.stringify(updated));
+  }
+}
+
+export async function syncOfflineItem(userId: string, item: OfflineQueueItem): Promise<void> {
+  if (!userId) return;
+  if (isClientOffline()) {
+    throw new Error('Device is offline');
+  }
+
+  const isDemoUser = userId.startsWith('demo-') || userId.startsWith('demo_') || userId === 'demo-user';
+  if (!isFirebaseConfigured || !firestoreInstance || isDemoUser) {
+    return;
+  }
+
+  switch (item.kind) {
+    case 'logbook_add': {
+      const { id: _id, ...fields } = item.payload || {};
+      await setDoc(doc(firestoreInstance, `users/${userId}/logbook`, item.entityId), fields, { merge: true });
+      return;
+    }
+    case 'logbook_update': {
+      const { id: _id, ...fields } = item.payload || {};
+      await setDoc(doc(firestoreInstance, `users/${userId}/logbook`, item.entityId), fields, { merge: true });
+      return;
+    }
+    case 'logbook_delete': {
+      await deleteDoc(doc(firestoreInstance, `users/${userId}/logbook`, item.entityId));
+      return;
+    }
+    case 'khata_add':
+    case 'khata_payment': {
+      await setDoc(doc(firestoreInstance, `users/${userId}/khata`, item.entityId), item.payload, { merge: true });
+      return;
+    }
+    case 'khata_delete': {
+      await deleteDoc(doc(firestoreInstance, `users/${userId}/khata`, item.entityId));
+      return;
+    }
   }
 }
 

@@ -36,6 +36,7 @@ import {
   recordKhataPayment,
   updateKhataEntry as updateKhataStorage,
   deleteKhataEntry as deleteKhataStorage,
+  syncOfflineItem,
   INITIAL_DEMO_ENTRIES,
   INITIAL_KIRANA_ENTRIES,
   INITIAL_WEAVING_ENTRIES,
@@ -48,6 +49,7 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { PRESET_PROFILES, ACTIVE_PROFILE_KEY } from '@/lib/demo-session';
 import { getTodayDisplayDate } from '@/lib/utils/date';
 import { apiClient } from '@/lib/api/client';
+import { flushOfflineQueue, getPendingOfflineCount } from '@/lib/offline/sync-queue';
 
 export type BackendConnectionMode = 'backend' | 'local_fallback' | 'checking';
 export type ProfileStatus = 'IDLE' | 'LOADING' | 'PROFILE_FOUND' | 'PROFILE_NOT_FOUND' | 'PERMISSION_DENIED' | 'NETWORK_ERROR';
@@ -107,6 +109,8 @@ export interface AppContextType {
   removeEntry: (id: string) => Promise<void>;
   resetEntriesToDefault: () => void;
   syncStatus: 'synced' | 'local_cache' | 'syncing';
+  pendingSyncCount: number;
+  isOnline: boolean;
 
   // Khata / Customer Credit Ledger
   khataEntries: KhataEntry[];
@@ -147,6 +151,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<'light' | 'dark'>('dark');
   const [inputMode, setInputMode] = useState<'text' | 'voice'>('text');
   const [syncStatus, setSyncStatus] = useState<'synced' | 'local_cache' | 'syncing'>('synced');
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
 
   // Load and apply theme on mount (default to dark)
   useEffect(() => {
@@ -504,7 +512,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const updatedEntries = [newEntry, ...entries];
     setEntries(updatedEntries);
-    setSyncStatus('synced');
+    const pendingAfterAdd = getPendingOfflineCount(userId);
+    setPendingSyncCount(pendingAfterAdd);
+    setSyncStatus(
+      pendingAfterAdd > 0 || (typeof navigator !== 'undefined' && navigator.onLine === false)
+        ? 'local_cache'
+        : 'synced'
+    );
 
     let nextIncome = totalIncome;
     let nextExpenses = totalExpenses;
@@ -550,28 +564,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const syncQueueStateAfterMutation = useCallback(() => {
+    const pending = getPendingOfflineCount(userId);
+    setPendingSyncCount(pending);
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    setSyncStatus(pending > 0 || offline ? 'local_cache' : 'synced');
+  }, [userId]);
+
   const removeEntry = async (id: string) => {
+    setSyncStatus('syncing');
     await deleteLogbookEntry(id, userId);
     setEntries((prev) => prev.filter((e) => e.id !== id));
+    syncQueueStateAfterMutation();
   };
 
   const updateEntry = async (entry: LogbookEntry) => {
     setSyncStatus('syncing');
     await updateLogbookEntry(entry, userId);
     setEntries((prev) => prev.map((e) => (e.id === entry.id ? entry : e)));
-    setSyncStatus('synced');
+    syncQueueStateAfterMutation();
   };
 
   const addKhataEntry = async (
     entry: Omit<KhataEntry, 'id' | 'paidAmount' | 'status' | 'payments' | 'timestamp'>
   ) => {
+    setSyncStatus('syncing');
     const created = await saveKhataEntry(entry, userId);
     setKhataEntries((prev) => [created, ...prev]);
+    syncQueueStateAfterMutation();
   };
 
   const updateKhataEntry = async (entry: KhataEntry) => {
+    setSyncStatus('syncing');
     await updateKhataStorage(entry, userId);
     setKhataEntries((prev) => prev.map((k) => (k.id === entry.id ? entry : k)));
+    syncQueueStateAfterMutation();
   };
 
   const recordKhataPaymentHandler = async (
@@ -580,15 +607,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     paymentDate: string,
     note?: string
   ) => {
+    setSyncStatus('syncing');
     const updated = await recordKhataPayment(id, paymentAmount, paymentDate, note, userId);
     if (updated) {
       setKhataEntries((prev) => prev.map((k) => (k.id === id ? updated : k)));
     }
+    syncQueueStateAfterMutation();
   };
 
   const removeKhataEntry = async (id: string) => {
+    setSyncStatus('syncing');
     await deleteKhataStorage(id, userId);
     setKhataEntries((prev) => prev.filter((k) => k.id !== id));
+    syncQueueStateAfterMutation();
   };
 
   const { totalCustomerCredit, totalSupplierCredit } = useMemo(() => {
@@ -988,6 +1019,77 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshBackendData, backendMode, user, profileStatus, profile.marginCapital]);
 
+  const flushPendingQueue = useCallback(async () => {
+    if (!userId) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setPendingSyncCount(getPendingOfflineCount(userId));
+      setSyncStatus('local_cache');
+      return;
+    }
+
+    const pendingBefore = getPendingOfflineCount(userId);
+    if (pendingBefore === 0) {
+      setPendingSyncCount(0);
+      setSyncStatus('synced');
+      return;
+    }
+
+    setSyncStatus('syncing');
+    const result = await flushOfflineQueue(userId, (item) => syncOfflineItem(userId, item));
+    setPendingSyncCount(result.remainingCount);
+    setSyncStatus(result.remainingCount === 0 ? 'synced' : 'local_cache');
+
+    if (result.syncedCount > 0) {
+      const [refreshedEntries, refreshedKhata] = await Promise.all([
+        fetchLogbookEntries(userId),
+        fetchKhataEntries(userId),
+      ]);
+      setEntries(refreshedEntries || []);
+      setKhataEntries(refreshedKhata || []);
+    }
+  }, [userId]);
+
+  // Listen to browser online/offline events and flush queued mutations on reconnect
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    setIsOnline(online);
+    const initialCount = getPendingOfflineCount(userId);
+    setPendingSyncCount(initialCount);
+    if (!online || initialCount > 0) {
+      setSyncStatus('local_cache');
+    } else {
+      setSyncStatus('synced');
+    }
+    if (online && initialCount > 0) {
+      void flushPendingQueue();
+    }
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      void flushPendingQueue();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      setSyncStatus('local_cache');
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [userId, flushPendingQueue]);
+
+  // Also flush queued mutations when FastAPI backend reconnects
+  useEffect(() => {
+    if (backendMode === 'backend' && isOnline && getPendingOfflineCount(userId) > 0) {
+      void flushPendingQueue();
+    }
+  }, [backendMode, isOnline, userId, flushPendingQueue]);
+
   const dictionary = useMemo(() => getDictionary(language), [language]);
 
   return (
@@ -1028,6 +1130,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         removeEntry,
         resetEntriesToDefault,
         syncStatus,
+        pendingSyncCount,
+        isOnline,
         khataEntries,
         addKhataEntry,
         updateKhataEntry,

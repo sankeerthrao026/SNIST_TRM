@@ -31,6 +31,9 @@ import {
   MapPin,
   Sun,
   Moon,
+  Wifi,
+  WifiOff,
+  CheckCircle2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CustomCursor } from '@/components/ui/custom-cursor';
@@ -446,6 +449,9 @@ function RuralCredAppInner() {
     backendMode,
     backendLoading,
     refreshBackendData,
+    syncStatus,
+    pendingSyncCount,
+    isOnline,
   } = useApp();
   const { user, signOut, exitDemo, isDemo } = useAuth();
   const isTe = language === 'te';
@@ -528,6 +534,53 @@ function RuralCredAppInner() {
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Offline / Sync Status Badge */}
+            <div
+              title={
+                !isOnline
+                  ? (isTe ? 'ఆఫ్‌లైన్ మోడ్ — మార్పులు స్థానికంగా సేవ్ చేయబడతాయి' : 'Offline mode — changes saved locally')
+                  : syncStatus === 'syncing'
+                    ? (isTe ? 'సింక్ అవుతోంది...' : 'Syncing offline changes...')
+                    : pendingSyncCount > 0
+                      ? (isTe ? `${pendingSyncCount} మార్పులు సింక్ కోసం వేచి ఉన్నాయి` : `${pendingSyncCount} change(s) pending sync`)
+                      : (isTe ? 'అన్నీ సింక్ చేయబడ్డాయి' : 'All changes synced')
+              }
+              className={`hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                !isOnline
+                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                  : syncStatus === 'syncing'
+                    ? 'border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                    : pendingSyncCount > 0
+                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                      : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+              }`}
+            >
+              {!isOnline ? (
+                <>
+                  <WifiOff className="size-3" />
+                  <span>
+                    {isTe ? 'ఆఫ్‌లైన్' : 'Offline'}
+                    {pendingSyncCount > 0 ? ` (${pendingSyncCount})` : ''}
+                  </span>
+                </>
+              ) : syncStatus === 'syncing' ? (
+                <>
+                  <RefreshCw className="size-3 animate-spin" />
+                  <span>{isTe ? 'సింక్ అవుతోంది' : 'Syncing'}</span>
+                </>
+              ) : pendingSyncCount > 0 ? (
+                <>
+                  <Wifi className="size-3" />
+                  <span>{isTe ? `${pendingSyncCount} పెండింగ్` : `${pendingSyncCount} Pending`}</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="size-3" />
+                  <span>{isTe ? 'సింక్' : 'Synced'}</span>
+                </>
+              )}
+            </div>
+
             {/* Multilingual Selector (English, Telugu) */}
             <div className="flex items-center rounded-lg border bg-card p-0.5 text-xs font-semibold shadow-2xs">
               {(['en', 'te'] as const).map((l) => (
@@ -794,6 +847,14 @@ function RuralCredAppGate() {
 }
 
 export function RuralCredApp() {
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch((err) => {
+        console.warn('Service Worker registration failed:', err);
+      });
+    }
+  }, []);
+
   return (
     <AuthProvider>
       <AppProvider>
