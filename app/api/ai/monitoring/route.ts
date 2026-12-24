@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { llmMonitor } from '@/lib/ai/monitoring';
 import { apiClient } from '@/lib/api/client';
+import { extractForwardAuthHeaders } from '@/lib/api/forward-headers';
 
 export async function GET(request: NextRequest) {
   try {
@@ -9,7 +10,7 @@ export async function GET(request: NextRequest) {
     // Check if FastAPI backend has additional server-side telemetry
     let backendSnapshot: any = null;
     try {
-      const backendRes = await apiClient.getLlmMonitoring(2000);
+      const backendRes = await apiClient.getLlmMonitoring(2000, extractForwardAuthHeaders(request.headers));
       if (backendRes.success && backendRes.data) {
         backendSnapshot = backendRes.data;
       }

@@ -5,6 +5,7 @@ import { useApp } from '@/context/AppContext';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { BusinessAdvisorOutput } from '@/lib/ai/provider';
+import { getClientAuthHeaders } from '@/lib/api/auth-headers';
 import {
   saveConversationMetadata,
   saveMessage,
@@ -387,9 +388,10 @@ export function BusinessAdvisorScreen() {
     setError(null);
     setActiveStep(0);
     try {
+      const authHeaders = await getClientAuthHeaders(user?.id, { 'Content-Type': 'application/json' });
       const res = await fetch('/api/ai/business-advisor', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           location: loc,
           category: cat,
@@ -542,9 +544,10 @@ export function BusinessAdvisorScreen() {
         content: m.content,
       }));
 
+      const authHeaders = await getClientAuthHeaders(user?.id, { 'Content-Type': 'application/json' });
       const res = await fetch('/api/ai/business-advisor', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           location: selectedLocation,
           category: selectedCategory,

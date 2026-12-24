@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { useApp } from '@/context/AppContext';
 import { DetectedRisk } from '@/lib/risk/engine';
+import { getClientAuthHeaders } from '@/lib/api/auth-headers';
 import { formatINR } from '@/lib/utils/currency';
 import { Button } from '@/components/ui/button';
 import {
@@ -33,9 +34,10 @@ export function RiskAlertsScreen() {
   const handleFetchAiExplanation = async (risk: DetectedRisk) => {
     setExplainingId(risk.ruleCode);
     try {
+      const authHeaders = await getClientAuthHeaders(undefined, { 'Content-Type': 'application/json' });
       const res = await fetch('/api/ai/risk-explanation', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           risk,
           businessName: profile.businessName,

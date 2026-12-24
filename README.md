@@ -255,9 +255,13 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=<your-anon-key>
 # Firebase Firestore (optional — isolated local storage by default)
 NEXT_PUBLIC_FIREBASE_API_KEY=<your-firebase-key>
 NEXT_PUBLIC_FIREBASE_PROJECT_ID=<your-project-id>
+
+# Backend Demo Mode (defaults to false in production; set true in backend/.env for local demo personas)
+DEMO_MODE=true
+NEXT_PUBLIC_DEMO_MODE=true
 ```
 
-Never commit `.env` / `.env.local` or any keys.
+> **Security note:** `DEMO_MODE` defaults to `false` in `backend/app/config.py`. In production (when `DEMO_MODE=false`), all protected API endpoints require a valid Firebase `Authorization: Bearer <token>` and return `401 Unauthorized` otherwise. For local demo evaluation with demo personas (`X-User-Id: demo_...`), set `DEMO_MODE=true` in `backend/.env` and `NEXT_PUBLIC_DEMO_MODE=true` in `.env.local`. Never commit `.env` / `.env.local` or any keys.
 
 </details>
 

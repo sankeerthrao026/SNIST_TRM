@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
+import { getUserConsent, revokeUserConsent } from '@/lib/consent';
 import { Language } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { exportTransactionsToCsv, exportTransactionsToPdf } from '@/lib/export/logbook-export';
@@ -40,6 +42,21 @@ export function SettingsScreen({ setActive }: { setActive?: (value: string) => v
     profile,
     entries,
   } = useApp();
+  const { user } = useAuth();
+  const consentRecord = getUserConsent(user?.id);
+
+  const handleRevokeConsent = () => {
+    if (!user?.id || typeof window === 'undefined') return;
+    const confirmed = window.confirm(
+      language === 'te'
+        ? 'మీ డేటా & గోప్యతా సమ్మతిని ఉపసంహరించుకోవాలనుకుంటున్నారా? కొనసాగడానికి మీరు మళ్లీ సమ్మతి తెరను అంగీకరించాల్సి ఉంటుంది.'
+        : 'Revoke your Data & Privacy consent? You will be asked to review and accept the consent screen again before continuing.'
+    );
+    if (confirmed) {
+      revokeUserConsent(user.id);
+      window.location.reload();
+    }
+  };
 
   const isTe = language === 'te';
   const isHi = language === 'hi';
@@ -430,6 +447,40 @@ export function SettingsScreen({ setActive }: { setActive?: (value: string) => v
             <Download className="size-3.5" />
             <span>{isTe ? 'బ్యాంక్ స్టేట్‌మెంట్ PDF' : 'Download Bank Statement (PDF)'}</span>
           </Button>
+        </div>
+      </section>
+
+      {/* 6. Data & Privacy Consent */}
+      <section className="rounded-2xl border bg-card p-6 shadow-xs card-lift stagger-5">
+        <div className="pb-3 border-b flex items-center gap-2">
+          <ShieldCheck className="size-4 text-primary" />
+          <h3 className="font-bold font-sora text-base text-foreground">
+            {isTe ? '6. డేటా & గోప్యతా సమ్మతి' : '6. Data & Privacy Consent'}
+          </h3>
+        </div>
+
+        <p className="text-xs text-muted-foreground mt-2 leading-relaxed">
+          {consentRecord
+            ? isTe
+              ? `సమ్మతి అంగీకరించబడింది: ${new Date(consentRecord.acceptedAt).toLocaleString()}`
+              : `Consent accepted on ${new Date(consentRecord.acceptedAt).toLocaleString()}.`
+            : isTe
+              ? 'సమ్మతి స్థితి: ఇంకా అంగీకరించలేదు.'
+              : 'Consent status: Pending acceptance.'}
+        </p>
+
+        <div className="flex flex-wrap items-center gap-3 mt-4">
+          {consentRecord && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRevokeConsent}
+              className="flex items-center gap-1.5 text-xs font-semibold text-destructive hover:text-destructive cursor-pointer"
+            >
+              <Trash2 className="size-3.5" />
+              <span>{isTe ? 'సమ్మతిని ఉపసంహరించుకోండి' : 'Revoke Consent'}</span>
+            </Button>
+          )}
         </div>
       </section>
     </div>

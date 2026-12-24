@@ -376,12 +376,14 @@ export const apiClient = {
       userQuery?: string;
       history?: { role: 'user' | 'assistant'; content: string }[];
     },
-    timeoutMs: number = 6000
+    timeoutMs: number = 6000,
+    forwardHeaders?: Record<string, string>
   ): Promise<ApiResult<any>> => {
     return requestJson<any>(
       '/advisor/analyze',
       {
         method: 'POST',
+        headers: forwardHeaders,
         body: JSON.stringify(req),
       },
       undefined,
@@ -392,12 +394,14 @@ export const apiClient = {
   // 8. Interactive AI Finance Advisor
   consultFinanceAdvisor: async (
     req: FinanceAdviceRequest,
-    timeoutMs: number = 8000
+    timeoutMs: number = 8000,
+    forwardHeaders?: Record<string, string>
   ): Promise<ApiResult<FinanceAdviceResponse>> => {
     return requestJson<FinanceAdviceResponse>(
       '/finance/advisor-chat',
       {
         method: 'POST',
+        headers: forwardHeaders,
         body: JSON.stringify(req),
       },
       undefined,
@@ -417,12 +421,14 @@ export const apiClient = {
       isNewEnterprise?: boolean;
       isArtisanTrade?: boolean;
     },
-    timeoutMs: number = 5000
+    timeoutMs: number = 5000,
+    forwardHeaders?: Record<string, string>
   ): Promise<ApiResult<any[]>> => {
     return requestJson<any[]>(
       '/finance/schemes/calculate',
       {
         method: 'POST',
+        headers: forwardHeaders,
         body: JSON.stringify(req),
       },
       undefined,
@@ -464,8 +470,11 @@ export const apiClient = {
   },
 
   // 11. LLM Observability & Monitoring Telemetry
-  getLlmMonitoring: async (timeoutMs: number = 2500): Promise<ApiResult<any>> => {
-    return requestJson<any>('/advisor/monitoring', {}, undefined, timeoutMs);
+  getLlmMonitoring: async (
+    timeoutMs: number = 2500,
+    forwardHeaders?: Record<string, string>
+  ): Promise<ApiResult<any>> => {
+    return requestJson<any>('/advisor/monitoring', { headers: forwardHeaders }, undefined, timeoutMs);
   },
 };
 

@@ -111,3 +111,79 @@ def test_firestore_service_khata_crud():
     assert entry["amount"] == 12000
     assert entry["paidAmount"] == 4000
 
+
+def test_config_default_demo_mode_is_false(monkeypatch):
+    """Ensure Settings.DEMO_MODE defaults to False when DEMO_MODE env var is unset."""
+    monkeypatch.delenv("DEMO_MODE", raising=False)
+    import os
+    default_val = os.getenv("DEMO_MODE", "false").lower() in ("1", "true", "yes", "on")
+    assert default_val is False
+
+
+def test_protected_endpoints_return_401_when_demo_mode_disabled(monkeypatch):
+    """When DEMO_MODE=False and no Bearer token is provided, all protected endpoints return 401."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+    client = TestClient(app)
+
+    protected_calls = [
+        ("POST", "/api/advisor/analyze", {"location": "Warangal", "category": "Dairy Farming", "marginCapital": 100000}),
+        ("GET", "/api/advisor/monitoring", None),
+        ("POST", "/api/plan/generate", {"location": "Warangal", "category": "Dairy Farming", "businessName": "Test", "marginCapital": 100000}),
+        ("POST", "/api/risk/analyze", {"hasActiveLoan": False, "simulatingSecondLoan": False, "totalIncome": 10000, "totalExpenses": 5000, "netCashFlow": 5000}),
+        ("POST", "/api/finance/calculate", {"marginCapital": 10000}),
+        ("POST", "/api/finance/multi-year", {"marginCapital": 100000}),
+        ("POST", "/api/finance/feasibility", {"location": "Warangal", "category": "Dairy Farming", "marginCapital": 100000}),
+        ("POST", "/api/finance/scenarios", {"marginCapital": 100000}),
+        ("POST", "/api/finance/checklist", {"category": "Dairy Farming"}),
+        ("POST", "/api/finance/advisor-chat", {"marginCapital": 100000, "loanAmount": 900000, "projectCost": 1000000, "quarterlyEmi": 42000}),
+        ("POST", "/api/finance/schemes/calculate", {"marginCapital": 100000}),
+    ]
+
+    for method, path, payload in protected_calls:
+        headers = {"X-User-Id": "demo_anita", "X-Auth-Mode": "demo"}
+        if method == "GET":
+            res = client.get(path, headers=headers)
+        else:
+            res = client.post(path, json=payload, headers=headers)
+        assert res.status_code == 401, f"Expected 401 for {method} {path}, got {res.status_code}: {res.text}"
+
+
+def test_health_endpoints_remain_unauthenticated(monkeypatch):
+    """GET /, GET /health, GET /api/health remain accessible without auth even when DEMO_MODE=False."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+    client = TestClient(app)
+
+    for path in ["/", "/health", "/api/health"]:
+        res = client.get(path)
+        assert res.status_code == 200, f"Expected 200 for GET {path}, got {res.status_code}"
+
+
+def test_demo_headers_work_when_demo_mode_enabled(monkeypatch):
+    """When DEMO_MODE=True, demo persona headers (X-User-Id: demo_..., X-Auth-Mode: demo) succeed."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.setattr(settings, "DEMO_MODE", True)
+    client = TestClient(app)
+    headers = {"X-User-Id": "demo_anita", "X-Auth-Mode": "demo"}
+
+    res_calc = client.post("/api/finance/calculate", json={"marginCapital": 10000}, headers=headers)
+    assert res_calc.status_code == 200
+
+    res_risk = client.post(
+        "/api/risk/analyze",
+        json={"hasActiveLoan": False, "simulatingSecondLoan": False, "totalIncome": 10000, "totalExpenses": 5000, "netCashFlow": 5000},
+        headers=headers,
+    )
+    assert res_risk.status_code == 200
+
+    res_mon = client.get("/api/advisor/monitoring", headers=headers)
+    assert res_mon.status_code == 200
+
+

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useApp } from '@/context/AppContext';
 import { useAuth } from '@/context/AuthContext';
+import { getClientAuthHeaders } from '@/lib/api/auth-headers';
 import { formatINR } from '@/lib/utils/currency';
 import { Button } from '@/components/ui/button';
 import { AnimatedNumber } from '@/components/ui/animated-number';
@@ -200,9 +201,10 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   const fetchAdvice = async (queryText?: string) => {
     setIsAdviceLoading(true);
     try {
+      const authHeaders = await getClientAuthHeaders(user?.id, { 'Content-Type': 'application/json' });
       const res = await fetch('/api/ai/finance-advisor', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           marginCapital: finance.marginCapital,
           loanAmount: finance.loanAmount,
@@ -335,9 +337,10 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
         content: m.content,
       }));
 
+      const authHeaders = await getClientAuthHeaders(user?.id, { 'Content-Type': 'application/json' });
       const res = await fetch('/api/ai/finance-advisor', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           marginCapital: finance.marginCapital,
           loanAmount: finance.loanAmount,

@@ -1,11 +1,15 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from app.auth import get_auth_context, AuthContext
 from app.models.schemas import RiskAnalysisRequest, RiskAnalysisResponse
 from app.services.risk_service import evaluate_financial_risks
 
 router = APIRouter(prefix="/risk", tags=["Risk Engine"])
 
 @router.post("/analyze", response_model=RiskAnalysisResponse)
-def analyze_risk(req: RiskAnalysisRequest):
+def analyze_risk(
+    req: RiskAnalysisRequest,
+    auth: AuthContext = Depends(get_auth_context),
+):
     """
     Deterministic Risk Invariant Rules:
       Rule 1: Active loan + 2nd loan request

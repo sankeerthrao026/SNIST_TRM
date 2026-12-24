@@ -37,6 +37,8 @@ import { CustomCursor } from '@/components/ui/custom-cursor';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { AppProvider, useApp } from '@/context/AppContext';
 import { AuthScreen } from './auth/AuthScreen';
+import { ConsentScreen } from './auth/ConsentScreen';
+import { getUserConsent } from '@/lib/consent';
 import { OverviewScreen } from './screens/OverviewScreen';
 import { BusinessProfileScreen } from './screens/BusinessProfileScreen';
 import { FinanceAdvisorScreen } from './screens/FinanceAdvisorScreen';
@@ -742,8 +744,17 @@ function PermissionDeniedScreen({
 }
 
 function RuralCredAppGate() {
-  const { user, isInitialized, signOut } = useAuth();
+  const { user, isInitialized, signOut, exitDemo } = useAuth();
   const { hasCompletedOnboarding, profileStatus, retryLoadUserData, updateProfile, profile } = useApp();
+  const [consentAccepted, setConsentAccepted] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setConsentAccepted(false);
+      return;
+    }
+    setConsentAccepted(Boolean(getUserConsent(user.id)));
+  }, [user?.id]);
 
   if (!isInitialized || (user && !user.isDemo && profileStatus === 'LOADING')) {
     return <AppLoadingShell />;
@@ -763,7 +774,14 @@ function RuralCredAppGate() {
     <>
       <CustomCursor />
       {user ? (
-        !hasCompletedOnboarding ? (
+        !consentAccepted ? (
+          <ConsentScreen
+            userId={user.id}
+            userEmail={user.email}
+            onAccept={() => setConsentAccepted(true)}
+            onSignOut={user.isDemo ? exitDemo : signOut}
+          />
+        ) : !hasCompletedOnboarding ? (
           <OnboardingScreen onComplete={() => updateProfile({ onboardingCompleted: true })} />
         ) : (
           <RuralCredAppInner />

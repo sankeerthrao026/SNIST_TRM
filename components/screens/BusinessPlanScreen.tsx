@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '@/context/AppContext';
 import { UnifiedBusinessPlan, generateUnifiedBusinessPlan, BusinessPlanRequest } from '@/lib/finance/plan';
+import { getClientAuthHeaders } from '@/lib/api/auth-headers';
 import { exportPlanToPdf } from '@/lib/export/pdf';
 import { formatINR } from '@/lib/utils/currency';
 import { Button } from '@/components/ui/button';
@@ -83,9 +84,10 @@ export function BusinessPlanScreen() {
     };
 
     try {
+      const authHeaders = await getClientAuthHeaders(undefined, { 'Content-Type': 'application/json' });
       const res = await fetch('/api/ai/business-plan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify(payload),
       });
 

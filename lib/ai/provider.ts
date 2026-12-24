@@ -28,6 +28,7 @@ export interface BusinessAnalysisInput {
   language: 'en' | 'te';
   userQuery?: string;
   history?: { role: 'user' | 'assistant'; content: string }[];
+  forwardHeaders?: Record<string, string>;
 }
 
 export interface BusinessAdvisorOutput {
@@ -922,7 +923,7 @@ export async function generateBusinessAnalysis(input: BusinessAnalysisInput): Pr
       language: input.language,
       userQuery: input.userQuery,
       history: input.history,
-    });
+    }, 6000, input.forwardHeaders);
 
     if (backendRes.success && backendRes.data) {
       const output = backendRes.data as BusinessAdvisorOutput;

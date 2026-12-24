@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiClient, FinanceAdviceRequest, FinanceAdviceResponse } from '@/lib/api/client';
+import { extractForwardAuthHeaders } from '@/lib/api/forward-headers';
 import { callGeminiApi } from '@/lib/ai/gemini';
 import {
   buildNormalizedFinancialContext,
@@ -52,7 +53,7 @@ export async function POST(request: NextRequest) {
         logbookEntries,
         khataEntries,
         aggregates,
-      });
+      }, 8000, extractForwardAuthHeaders(request.headers));
 
       if (apiResult.success && apiResult.data) {
         return NextResponse.json(apiResult.data);

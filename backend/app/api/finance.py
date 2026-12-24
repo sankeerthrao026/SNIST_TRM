@@ -33,7 +33,10 @@ from app.services.logbook_service import logbook_service
 router = APIRouter(prefix="/finance", tags=["Finance Engine"])
 
 @router.post("/calculate", response_model=FinancePlanResponse)
-def calculate_plan(req: FinanceCalculateRequest):
+def calculate_plan(
+    req: FinanceCalculateRequest,
+    auth: AuthContext = Depends(get_auth_context),
+):
     """
     100% Deterministic Financial Calculation Endpoint.
     Calculates Project Cost, Loan Amount, Scheme, EMI, and Amortization.
@@ -41,7 +44,10 @@ def calculate_plan(req: FinanceCalculateRequest):
     return calculate_finance_plan(req.marginCapital)
 
 @router.post("/multi-year", response_model=MultiYearProjectionResponse)
-def multi_year_projections(req: MultiYearProjectionRequest):
+def multi_year_projections(
+    req: MultiYearProjectionRequest,
+    auth: AuthContext = Depends(get_auth_context),
+):
     """
     Deterministic Multi-Year Financial Projection Engine (5 Years).
     Calculates annual P&L, reducing-balance debt service, depreciation, and DSCR.
@@ -49,14 +55,20 @@ def multi_year_projections(req: MultiYearProjectionRequest):
     return calculate_multi_year_projection(req)
 
 @router.post("/feasibility", response_model=FeasibilityEvaluateResponse)
-def assess_feasibility(req: FeasibilityEvaluateRequest):
+def assess_feasibility(
+    req: FeasibilityEvaluateRequest,
+    auth: AuthContext = Depends(get_auth_context),
+):
     """
     Structured, explainable 5-dimension business feasibility scoring engine.
     """
     return evaluate_business_feasibility(req)
 
 @router.post("/scenarios", response_model=ScenarioComparisonSuiteResponse)
-def simulate_scenarios(req: ScenarioSimulateRequest):
+def simulate_scenarios(
+    req: ScenarioSimulateRequest,
+    auth: AuthContext = Depends(get_auth_context),
+):
     """
     Interactive Scenario Simulation & Risk Engine Integration:
     Runs Base, Conservative, and Optimistic cases with direct Risk invariant checks.
@@ -64,7 +76,10 @@ def simulate_scenarios(req: ScenarioSimulateRequest):
     return run_scenario_comparison_suite(req)
 
 @router.post("/checklist", response_model=MissingInfoEvaluateResponse)
-def evaluate_checklist(req: MissingInfoEvaluateRequest):
+def evaluate_checklist(
+    req: MissingInfoEvaluateRequest,
+    auth: AuthContext = Depends(get_auth_context),
+):
     """
     Contextual missing information checklist evaluation.
     """
@@ -117,7 +132,10 @@ def get_health_score(
     )
 
 @router.post("/advisor-chat", response_model=FinanceAdviceResponse)
-def advisor_chat(req: FinanceAdviceRequest):
+def advisor_chat(
+    req: FinanceAdviceRequest,
+    auth: AuthContext = Depends(get_auth_context),
+):
     """
     Interactive AI Finance Advisor:
     Combines verified deterministic loan mathematics with demographic-biased scheme ranking,
@@ -126,7 +144,10 @@ def advisor_chat(req: FinanceAdviceRequest):
     return generate_finance_advice(req)
 
 @router.post("/schemes/calculate", response_model=List[SchemeCalculationResult])
-def calculate_schemes_comparison(req: SchemeEligibilityInput):
+def calculate_schemes_comparison(
+    req: SchemeEligibilityInput,
+    auth: AuthContext = Depends(get_auth_context),
+):
     """
     Pure deterministic multi-scheme calculation engine:
     Evaluates MUDRA (Shishu/Kishore/Tarun), PM Vishwakarma, Stand-Up India, PMEGP, and NBCFDC.

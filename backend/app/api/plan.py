@@ -1,11 +1,15 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from app.auth import get_auth_context, AuthContext
 from app.models.schemas import BusinessPlanRequest, BusinessPlanResponse
 from app.services.plan_service import generate_unified_business_plan
 
 router = APIRouter(prefix="/plan", tags=["Business Plan Synthesis"])
 
 @router.post("/generate", response_model=BusinessPlanResponse)
-def generate_plan(req: BusinessPlanRequest):
+def generate_plan(
+    req: BusinessPlanRequest,
+    auth: AuthContext = Depends(get_auth_context),
+):
     """
     Synthesizes a unified, lender-ready Business Plan & Credit Appraisal Memorandum.
     Combines:

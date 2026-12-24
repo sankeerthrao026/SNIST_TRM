@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { LLMMonitoringSnapshot, ProviderStatus } from '@/lib/ai/monitoring';
+import { getClientAuthHeaders } from '@/lib/api/auth-headers';
 import {
   Activity,
   Cpu,
@@ -32,7 +33,8 @@ export function LlmProviderStatusCard({ language = 'en', refreshTrigger }: LlmPr
   const fetchMonitoringData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/ai/monitoring');
+      const authHeaders = await getClientAuthHeaders();
+      const res = await fetch('/api/ai/monitoring', { headers: authHeaders });
       if (res.ok) {
         const snapshot: LLMMonitoringSnapshot = await res.json();
         setData(snapshot);

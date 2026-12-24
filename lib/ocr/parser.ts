@@ -12,6 +12,8 @@
 
 export type OcrLanguage = 'eng' | 'tel' | 'hin' | 'eng+tel' | 'eng+hin' | 'eng+tel+hin';
 
+import { getClientAuthHeaders } from '@/lib/api/auth-headers';
+
 export interface ParsedLineItem {
   description: string;
   amount: number;
@@ -384,9 +386,10 @@ export async function parseReceiptOrLedgerWithAiFallback(
 
   // 2. Fallback: Call Gemini AI extraction endpoint (/api/ai/ocr-parse)
   try {
+    const authHeaders = await getClientAuthHeaders(undefined, { 'Content-Type': 'application/json' });
     const res = await fetch('/api/ai/ocr-parse', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         ocrText: rawText,
         imageBase64,

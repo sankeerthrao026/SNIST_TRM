@@ -13,6 +13,8 @@
 
 export type VoiceLanguage = 'en' | 'te' | 'hi';
 
+import { getClientAuthHeaders } from '@/lib/api/auth-headers';
+
 export function isSpeechRecognitionSupported(): boolean {
   if (typeof window === 'undefined') return false;
   return 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window;
@@ -289,8 +291,10 @@ export async function startAudioRecordingFallback(options: {
     formData.append('language', options.language);
 
     try {
+      const authHeaders = await getClientAuthHeaders();
       const response = await fetch('/api/voice/transcribe', {
         method: 'POST',
+        headers: authHeaders,
         body: formData,
       });
 
@@ -783,9 +787,10 @@ export async function parseSpokenTransactionWithFallback(
   }
 
   try {
+    const authHeaders = await getClientAuthHeaders(undefined, { 'Content-Type': 'application/json' });
     const response = await fetch('/api/voice/parse', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ transcript, language }),
     });
 

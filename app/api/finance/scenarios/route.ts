@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runScenarioComparisonSuite, ScenarioBaseParams } from '@/lib/finance/scenarios';
+import { extractForwardAuthHeaders } from '@/lib/api/forward-headers';
 
 export async function POST(request: NextRequest) {
   try {
@@ -41,7 +42,7 @@ export async function POST(request: NextRequest) {
 
       const backendRes = await fetch(`${backendUrl}/api/finance/scenarios`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: extractForwardAuthHeaders(request.headers, { 'Content-Type': 'application/json' }),
         body: JSON.stringify(body),
         signal: controller.signal,
       });

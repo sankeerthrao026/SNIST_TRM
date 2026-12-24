@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiClient } from '@/lib/api/client';
 import { calculateAllEligibleSchemes, SchemeEligibilityInput } from '@/lib/finance/schemes';
+import { extractForwardAuthHeaders } from '@/lib/api/forward-headers';
 
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as SchemeEligibilityInput;
 
     // 1. Try FastAPI backend
-    const apiRes = await apiClient.calculateSchemes(body);
+    const apiRes = await apiClient.calculateSchemes(body, 5000, extractForwardAuthHeaders(request.headers));
     if (apiRes.success && apiRes.data && apiRes.data.length > 0) {
       return NextResponse.json(apiRes.data);
     }

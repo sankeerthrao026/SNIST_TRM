@@ -31,8 +31,9 @@ class Settings(BaseSettings):
     SUPABASE_ANON_KEY: str = os.getenv("SUPABASE_ANON_KEY", os.getenv("NEXT_PUBLIC_SUPABASE_ANON_KEY", ""))
 
     # Demo mode: when enabled, header-based pseudo-auth (x-user-id / x-auth-mode) is trusted.
-    # When disabled, ALL authenticated requests are rejected with 401. Defaults to true for local/demo evaluation.
-    DEMO_MODE: bool = os.getenv("DEMO_MODE", "true").lower() in ("1", "true", "yes", "on")
+    # When disabled, ALL authenticated requests without a valid Bearer token are rejected with 401.
+    # Defaults to false for production safety; set DEMO_MODE=true locally for demo evaluation.
+    DEMO_MODE: bool = os.getenv("DEMO_MODE", "false").lower() in ("1", "true", "yes", "on")
 
     # CORS allow-list (comma-separated string). Applied explicitly instead of "*" so
     # cross-origin browsers are limited to known frontend origins.

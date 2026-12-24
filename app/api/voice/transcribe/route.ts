@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { callGeminiApi } from '@/lib/ai/gemini';
+import { extractForwardAuthHeaders } from '@/lib/api/forward-headers';
 
-async function transcribeWithBase64(audioBase64: string, mimeType: string, language: string) {
+async function transcribeWithBase64(
+  audioBase64: string,
+  mimeType: string,
+  language: string,
+  forwardHeaders: Record<string, string> = {}
+) {
   const backendBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/api$/, '') || 'http://127.0.0.1:8000';
 
   // 1. Try FastAPI STT Backend first
@@ -11,7 +17,7 @@ async function transcribeWithBase64(audioBase64: string, mimeType: string, langu
 
     const backendRes = await fetch(`${backendBaseUrl}/api/voice/transcribe-json`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...forwardHeaders },
       body: JSON.stringify({ audioBase64, mimeType, language }),
       signal: controller.signal,
     });
@@ -105,7 +111,8 @@ export async function POST(request: NextRequest) {
       const mimeType = audioFile.type || 'audio/webm';
       const audioBase64 = Buffer.from(arrayBuffer).toString('base64');
 
-      const result = await transcribeWithBase64(audioBase64, mimeType, language);
+      const forwardHeaders = extractForwardAuthHeaders(request.headers);
+      const result = await transcribeWithBase64(audioBase64, mimeType, language, forwardHeaders);
       return NextResponse.json(result);
     }
 
@@ -116,7 +123,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'audioBase64 is required' }, { status: 400 });
     }
 
-    const result = await transcribeWithBase64(audioBase64, mimeType, language);
+    const forwardHeaders = extractForwardAuthHeaders(request.headers);
+    const result = await transcribeWithBase64(audioBase64, mimeType, language, forwardHeaders);
     return NextResponse.json(result);
   } catch (error: any) {
     console.error('Error in /api/voice/transcribe:', error);

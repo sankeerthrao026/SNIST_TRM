@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateBusinessAnalysis } from '@/lib/ai/provider';
+import { extractForwardAuthHeaders } from '@/lib/api/forward-headers';
 
 export async function POST(request: NextRequest) {
   try {
@@ -20,6 +21,7 @@ export async function POST(request: NextRequest) {
       language: language === 'te' ? 'te' : 'en',
       userQuery: typeof userQuery === 'string' ? userQuery : undefined,
       history: Array.isArray(history) ? history : undefined,
+      forwardHeaders: extractForwardAuthHeaders(request.headers),
     });
 
     return NextResponse.json(result);
