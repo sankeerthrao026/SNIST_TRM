@@ -756,7 +756,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
 
               <div className="mt-3 grid grid-cols-3 gap-2 text-xs border-t border-emerald-500/15 pt-2.5">
                 <div>
-                  <span className="text-[10px] text-muted-foreground uppercase">{isTe ? 'రుణ మొత్తం' : 'Sanctioned Loan'}</span>
+                  <span className="text-[10px] text-muted-foreground uppercase">{isTe ? 'రుణ మొత్తం' : 'Estimated Loan'}</span>
                   <p className="font-bold text-foreground">{formatINR(finance.loanAmount)}</p>
                 </div>
                 <div>

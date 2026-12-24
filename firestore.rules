@@ -149,7 +149,7 @@ service cloud.firestore {
       let allowedFields = [
         'name', 'businessName', 'location', 'category', 'marginCapital',
         'hasActiveLoan', 'simulatingSecondLoan', 'isNewEnterprise', 'gender', 'socialCategory',
-        'hasUdyamRegistration', 'onboardingCompleted', 'id', 'email',
+        'annualFamilyIncome', 'hasUdyamRegistration', 'onboardingCompleted', 'id', 'email',
         'language', 'inputMode', 'updatedAt', 'createdAt'
       ];
 
@@ -174,6 +174,7 @@ service cloud.firestore {
              isValidOptionalString(data, 'email', 0, 150) &&
              isValidOptionalString(data, 'language', 0, 10) &&
              (!( 'inputMode' in data ) || data.inputMode in ['text', 'voice']) &&
+             (!( 'annualFamilyIncome' in data ) || isValidNumber(data.annualFamilyIncome, 0, 1000000000)) &&
              (!( 'hasUdyamRegistration' in data ) || data.hasUdyamRegistration is bool) &&
              (!( 'onboardingCompleted' in data ) || data.onboardingCompleted is bool) &&
              isValidOptionalTimestampField(data, 'updatedAt') &&

@@ -14,6 +14,7 @@ export interface DemoUserProfile {
   onboardingCompleted: boolean;
   gender?: string;
   socialCategory?: string;
+  annualFamilyIncome?: number;
   hasUdyamRegistration?: boolean;
   isNewEnterprise?: boolean;
   yearsInBusiness?: number;
@@ -61,6 +62,7 @@ export const PRESET_PROFILES: Record<'dairy' | 'kirana' | 'weaving', { user: Omi
       onboardingCompleted: true,
       gender: 'female',
       socialCategory: 'OBC',
+      annualFamilyIncome: 548400,
       hasUdyamRegistration: false,
       isNewEnterprise: false,
       yearsInBusiness: 6,

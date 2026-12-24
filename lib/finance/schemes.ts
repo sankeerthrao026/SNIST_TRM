@@ -17,6 +17,7 @@ export interface SchemeEligibilityInput {
   category: string;
   gender: 'female' | 'male' | 'other' | string;
   socialCategory: 'General' | 'OBC' | 'SC' | 'ST' | string;
+  annualFamilyIncome?: number | null;
   locationType: 'rural' | 'urban';
   isNewEnterprise?: boolean;
   isArtisanTrade?: boolean;
@@ -220,6 +221,11 @@ export function calculateMudra(inp: SchemeEligibilityInput): SchemeCalculationRe
     promoterContrib = projectCost - sanctioned;
   }
 
+  const requestedForMudra = inp.projectCost && inp.projectCost > 0
+    ? Math.round(inp.projectCost * ((100 - marginPercent) / 100))
+    : (Number(inp.loanAmount) || 50000);
+  const mudraEligible = requestedForMudra <= 1000000;
+
   const emiData = calculateReducingEmi(sanctioned, interestRate, tenureMonths, moratoriumMonths);
 
   return {
@@ -228,7 +234,13 @@ export function calculateMudra(inp: SchemeEligibilityInput): SchemeCalculationRe
     schemeNameTe: tierNameTe,
     category: 'Micro Enterprise (PMMY)',
     agency: 'National Credit Guarantee Trustee Company (NCGTC) & Banks',
-    isEligible: true,
+    isEligible: mudraEligible,
+    ineligibilityReason: mudraEligible
+      ? undefined
+      : 'MUDRA (PMMY) loans are capped at ₹10,00,000; larger credit requirements require a Term Loan or Stand-Up India.',
+    ineligibilityReasonTe: mudraEligible
+      ? undefined
+      : 'ముద్రా (PMMY) రుణాలు గరిష్టంగా ₹10,00,000 వరకు మాత్రమే అందుబాటులో ఉంటాయి; అధిక రుణ అవసరాలకు టర్మ్ లోన్ లేదా స్టాండ్-అప్ ఇండియా వర్తిస్తుంది.',
     maxEligibleLoan: maxLoan,
     requestedLoanAmount: amount,
     sanctionedLoanAmount: sanctioned,
@@ -516,36 +528,60 @@ export function calculatePmegp(inp: SchemeEligibilityInput): SchemeCalculationRe
 // 5. NBCFDC Scheme
 export function calculateNbcfdc(inp: SchemeEligibilityInput): SchemeCalculationResult {
   const isObc = inp.socialCategory.toUpperCase() === 'OBC';
+  const hasIncome = inp.annualFamilyIncome !== undefined && inp.annualFamilyIncome !== null && !Number.isNaN(Number(inp.annualFamilyIncome));
+  const incomeWithinLimit = hasIncome && Number(inp.annualFamilyIncome) <= 300000;
+  const isEligible = isObc && incomeWithinLimit;
+
+  let ineligibilityReason: string | undefined;
+  let ineligibilityReasonTe: string | undefined;
+  if (!isObc) {
+    ineligibilityReason = 'NBCFDC concessional lending is designated for Other Backward Classes (OBC) entrepreneurs.';
+    ineligibilityReasonTe = 'NBCFDC రాయితీ రుణాలు వెనుకబడిన తరగతుల (OBC) వ్యవస్థాపకుల కోసం మాత్రమే ఉద్దేశించబడ్డాయి.';
+  } else if (!hasIncome) {
+    ineligibilityReason = 'NBCFDC eligibility is unconfirmed because annual family income is missing. Provide annual family income (≤ ₹3,00,000) to verify eligibility.';
+    ineligibilityReasonTe = 'వార్షిక కుటుంబ ఆదాయం నమోదు చేయనందున NBCFDC అర్హత నిర్ధారించబడలేదు. అర్హతను తనిఖీ చేయడానికి వార్షిక కుటుంబ ఆదాయం (₹3,00,000 లోపు) నమోదు చేయండి.';
+  } else if (!incomeWithinLimit) {
+    ineligibilityReason = 'NBCFDC General Loan requires annual family income up to ₹3,00,000.';
+    ineligibilityReasonTe = 'NBCFDC సాధారణ రుణ పథకానికి వార్షిక కుటుంబ ఆదాయం ₹3,00,000 లోపు ఉండాలి.';
+  }
+
   let amount = Number(inp.loanAmount) || 90000;
+  const maxLoan = 1500000;
   let isMicro: boolean;
-  let maxLoan: number;
   let actualProjectCost: number;
   let sanctioned: number;
   let promoterContrib: number;
 
   if (inp.projectCost && inp.projectCost > 0) {
-    const projectCostCalc = inp.projectCost;
-    isMicro = projectCostCalc <= 140000;
-    maxLoan = isMicro ? 126000 : 4500000;
     actualProjectCost = inp.projectCost;
-    promoterContrib = Math.round(actualProjectCost * 0.10);
-    sanctioned = Math.min(actualProjectCost - promoterContrib, maxLoan);
+    isMicro = actualProjectCost <= 140000;
+    sanctioned = Math.min(Math.round(actualProjectCost * 0.85), maxLoan);
     promoterContrib = actualProjectCost - sanctioned;
     amount = sanctioned;
   } else {
-    const projectCostCalc = Math.round(amount / 0.9);
-    isMicro = projectCostCalc <= 140000;
-    maxLoan = isMicro ? 126000 : 4500000;
     sanctioned = Math.min(amount, maxLoan);
-    actualProjectCost = Math.round(sanctioned / 0.9);
+    actualProjectCost = Math.round(sanctioned / 0.85);
+    isMicro = actualProjectCost <= 140000;
     promoterContrib = actualProjectCost - sanctioned;
   }
+
+  const promoterContributionPercent =
+    actualProjectCost > 0 ? Math.round((promoterContrib / actualProjectCost) * 100) : 15;
 
   const schemeId = isMicro ? 'nbcfdc-micro' : 'nbcfdc-term';
   const schemeName = isMicro ? 'NBCFDC Micro Finance Scheme' : 'NBCFDC Term Loan Scheme';
   const schemeNameTe = isMicro ? 'ఎన్‌బీసీఎఫ్‌డీసీ సూక్ష్మ రుణ పథకం' : 'ఎన్‌బీసీఎఫ్‌డీసీ టర్మ్ లోన్ పథకం';
-  const interestRate = isMicro ? 6.5 : 8.0;
-  const tenureYears = isMicro ? 3 : 7;
+
+  // Official NBCFDC General Loan interest slabs (nbcfdc.gov.in/nbcfdc/web/general-loan):
+  // Up to ₹5L -> 6%, > ₹5L to ₹10L -> 7%, > ₹10L to ₹15L -> 8%
+  let interestRate = 6.0;
+  if (sanctioned > 1000000) {
+    interestRate = 8.0;
+  } else if (sanctioned > 500000) {
+    interestRate = 7.0;
+  }
+
+  const tenureYears = isMicro ? 3 : 8;
   const tenureMonths = tenureYears * 12;
   const moratoriumMonths = isMicro ? 3 : 6;
 
@@ -557,15 +593,14 @@ export function calculateNbcfdc(inp: SchemeEligibilityInput): SchemeCalculationR
     schemeNameTe,
     category: 'Backward Classes Concessional Credit',
     agency: 'National Backward Classes Finance & Development Corporation (NBCFDC)',
-    isEligible: isObc,
-    ineligibilityReason: isObc
-      ? undefined
-      : 'NBCFDC concessional lending is designated for Other Backward Classes (OBC) entrepreneurs.',
+    isEligible,
+    ineligibilityReason,
+    ineligibilityReasonTe,
     maxEligibleLoan: maxLoan,
     requestedLoanAmount: amount,
     sanctionedLoanAmount: sanctioned,
     promoterContribution: promoterContrib,
-    promoterContributionPercent: 10,
+    promoterContributionPercent,
     totalProjectCost: actualProjectCost,
     interestRateAnnual: interestRate,
     tenureYears,

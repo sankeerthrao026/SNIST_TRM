@@ -193,6 +193,23 @@ def calculate_mudra(inp: SchemeEligibilityInput) -> SchemeCalculationResult:
             tier_desc = "For established micro-enterprises scaling operations, setting up production units, or upgrading tech."
             tier_desc_te = "స్థిరపడిన వ్యాపారాల విస్తరణకు ₹10 లక్షల వరకు లభించే ఉన్నత స్థాయి ముద్రా రుణం."
 
+    requested_for_mudra = (
+        round(float(inp.projectCost) * ((100.0 - margin_percent) / 100.0))
+        if inp.projectCost and inp.projectCost > 0
+        else (float(inp.loanAmount) if inp.loanAmount else 50000.0)
+    )
+    mudra_eligible = requested_for_mudra <= 1000000.0
+    mudra_ineligible_reason = (
+        None
+        if mudra_eligible
+        else "MUDRA (PMMY) loans are capped at ₹10,00,000; larger credit requirements require a Term Loan or Stand-Up India."
+    )
+    mudra_ineligible_reason_te = (
+        None
+        if mudra_eligible
+        else "ముద్రా (PMMY) రుణాలు గరిష్టంగా ₹10,00,000 వరకు మాత్రమే అందుబాటులో ఉంటాయి; అధిక రుణ అవసరాలకు టర్మ్ లోన్ లేదా స్టాండ్-అప్ ఇండియా వర్తిస్తుంది."
+    )
+
     emi_data = calculate_reducing_emi(
         principal=sanctioned,
         annual_rate_percent=interest_rate,
@@ -206,7 +223,9 @@ def calculate_mudra(inp: SchemeEligibilityInput) -> SchemeCalculationResult:
         schemeNameTe=tier_name_te,
         category="Micro Enterprise (PMMY)",
         agency="National Credit Guarantee Trustee Company (NCGTC) & Banks",
-        isEligible=True,
+        isEligible=mudra_eligible,
+        ineligibilityReason=mudra_ineligible_reason,
+        ineligibilityReasonTe=mudra_ineligible_reason_te,
         maxEligibleLoan=max_loan,
         requestedLoanAmount=amount,
         sanctionedLoanAmount=sanctioned,
@@ -550,37 +569,50 @@ def calculate_pmegp(inp: SchemeEligibilityInput) -> SchemeCalculationResult:
 
 def calculate_nbcfdc(inp: SchemeEligibilityInput) -> SchemeCalculationResult:
     """
-    National Backward Classes Finance & Development Corporation (NBCFDC):
-    - Micro Finance: Project cost <= ₹1,40,000 (6.5% p.a., 3 yrs, 3 mos moratorium)
-    - Term Loan: Project cost <= ₹50,00,000 (8.0% p.a., 7 yrs, 6 mos moratorium)
-    - Promoters: OBC entrepreneurs living below double poverty line.
+    National Backward Classes Finance & Development Corporation (NBCFDC) General Loan:
+    - OBC entrepreneurs with annual family income <= ₹3,00,000
+    - Up to 85% project finance (15% promoter margin), max loan ₹15,00,000
+    - Slab interest rates: <= ₹5L -> 6.0%, > ₹5L to ₹10L -> 7.0%, > ₹10L to ₹15L -> 8.0%
     """
     amount = float(inp.loanAmount) if inp.loanAmount else 90000.0
     is_obc = inp.socialCategory.upper() == "OBC"
+    has_income = inp.annualFamilyIncome is not None
+    income_within_limit = has_income and float(inp.annualFamilyIncome) <= 300000.0
+    is_eligible = is_obc and income_within_limit
+
+    max_loan = 1500000.0
 
     if inp.projectCost and inp.projectCost > 0:
-        project_cost_calc = float(inp.projectCost)
-        is_micro = project_cost_calc <= 140000.0
-        max_loan = 126000.0 if is_micro else 4500000.0
         actual_project_cost = float(inp.projectCost)
-        promoter_contrib = round(actual_project_cost * 0.10)
-        sanctioned = min(actual_project_cost - promoter_contrib, max_loan)
+        is_micro = actual_project_cost <= 140000.0
+        sanctioned = min(float(round(actual_project_cost * 0.85)), max_loan)
         promoter_contrib = actual_project_cost - sanctioned
         amount = sanctioned
     else:
-        project_cost_calc = round(amount / 0.90)
-        is_micro = project_cost_calc <= 140000.0
-        max_loan = 126000.0 if is_micro else 4500000.0
         sanctioned = min(amount, max_loan)
-        actual_project_cost = round(sanctioned / 0.90)
+        actual_project_cost = float(round(sanctioned / 0.85))
+        is_micro = actual_project_cost <= 140000.0
         promoter_contrib = actual_project_cost - sanctioned
+
+    promoter_contrib_pct = (
+        float(round((promoter_contrib / actual_project_cost) * 100.0))
+        if actual_project_cost > 0
+        else 15.0
+    )
 
     scheme_id = "nbcfdc-micro" if is_micro else "nbcfdc-term"
     scheme_name = "NBCFDC Micro Finance Scheme" if is_micro else "NBCFDC Term Loan Scheme"
     scheme_name_te = "ఎన్‌బీసీఎఫ్‌డీసీ సూక్ష్మ రుణ పథకం" if is_micro else "ఎన్‌బీసీఎఫ్‌డీసీ టర్మ్ లోన్ పథకం"
-    interest_rate = 6.5 if is_micro else 8.0
-    tenure_years = 3.0 if is_micro else 7.0
-    tenure_months = 36 if is_micro else 84
+
+    if sanctioned > 1000000.0:
+        interest_rate = 8.0
+    elif sanctioned > 500000.0:
+        interest_rate = 7.0
+    else:
+        interest_rate = 6.0
+
+    tenure_years = 3.0 if is_micro else 8.0
+    tenure_months = 36 if is_micro else 96
     moratorium_months = 3 if is_micro else 6
 
     emi_data = calculate_reducing_emi(
@@ -591,8 +623,16 @@ def calculate_nbcfdc(inp: SchemeEligibilityInput) -> SchemeCalculationResult:
     )
 
     ineligibility = None
+    ineligibility_te = None
     if not is_obc:
         ineligibility = "NBCFDC concessional lending is designated for Other Backward Classes (OBC) entrepreneurs."
+        ineligibility_te = "NBCFDC రాయితీ రుణాలు వెనుకబడిన తరగతుల (OBC) వ్యవస్థాపకుల కోసం మాత్రమే ఉద్దేశించబడ్డాయి."
+    elif not has_income:
+        ineligibility = "NBCFDC eligibility is unconfirmed because annual family income is missing. Provide annual family income (≤ ₹3,00,000) to verify eligibility."
+        ineligibility_te = "వార్షిక కుటుంబ ఆదాయం నమోదు చేయనందున NBCFDC అర్హత నిర్ధారించబడలేదు. అర్హతను తనిఖీ చేయడానికి వార్షిక కుటుంబ ఆదాయం (₹3,00,000 లోపు) నమోదు చేయండి."
+    elif not income_within_limit:
+        ineligibility = "NBCFDC General Loan requires annual family income up to ₹3,00,000."
+        ineligibility_te = "NBCFDC సాధారణ రుణ పథకానికి వార్షిక కుటుంబ ఆదాయం ₹3,00,000 లోపు ఉండాలి."
 
     return SchemeCalculationResult(
         schemeId=scheme_id,
@@ -600,13 +640,14 @@ def calculate_nbcfdc(inp: SchemeEligibilityInput) -> SchemeCalculationResult:
         schemeNameTe=scheme_name_te,
         category="Backward Classes Concessional Credit",
         agency="National Backward Classes Finance & Development Corporation (NBCFDC)",
-        isEligible=is_obc,
+        isEligible=is_eligible,
         ineligibilityReason=ineligibility,
+        ineligibilityReasonTe=ineligibility_te,
         maxEligibleLoan=max_loan,
         requestedLoanAmount=amount,
         sanctionedLoanAmount=sanctioned,
         promoterContribution=float(promoter_contrib),
-        promoterContributionPercent=10.0,
+        promoterContributionPercent=promoter_contrib_pct,
         totalProjectCost=float(actual_project_cost),
         interestRateAnnual=interest_rate,
         subsidyPercent=None,

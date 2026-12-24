@@ -98,7 +98,7 @@ export function generatePlanPdfDoc(plan: UnifiedBusinessPlan, isTelugu: boolean 
   const finMetrics = [
     { label: 'Total Project Cost', val: `Rs. ${plan.totalProjectCost.toLocaleString('en-IN')}` },
     { label: `Promoter Margin (${plan.promoterMarginPercent}%)`, val: `Rs. ${plan.promoterMargin.toLocaleString('en-IN')}` },
-    { label: 'Sanctioned Loan', val: `Rs. ${plan.requestedLoanAmount.toLocaleString('en-IN')}` },
+    { label: 'Estimated Loan', val: `Rs. ${plan.requestedLoanAmount.toLocaleString('en-IN')}` },
     { label: 'Interest Rate p.a.', val: `${plan.interestRateAnnual.toFixed(1)}% p.a.` },
   ];
 

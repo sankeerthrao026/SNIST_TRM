@@ -17,7 +17,7 @@ def test_mudra_shishu_small_loan():
     """
     For a small loan request (₹30,000):
     - Must select MUDRA Shishu tier.
-    - Sanctioned: ₹30,000.
+    - Estimated: ₹30,000.
     - Max eligible: ₹50,000.
     - Promoter contribution: ₹0 (0% margin).
     - Collateral free with CGFMU guarantee.
@@ -47,7 +47,7 @@ def test_mudra_tarun_large_loan():
     """
     For a larger loan request (₹8,00,000):
     - Must automatically choose MUDRA Tarun (not Shishu or Kishore).
-    - Sanctioned: ₹8,00,000.
+    - Estimated: ₹8,00,000.
     - Max eligible: ₹10,00,000.
     - Margin: 15%.
     - Collateral free with CGFMU guarantee.
@@ -221,32 +221,124 @@ def test_existing_enterprise_excludes_standup_and_pmegp():
     """
     Existing businesses (isNewEnterprise=False) must NOT be eligible for
     Stand-Up India (greenfield only) or PMEGP primary setup subsidy.
+    With OBC + annualFamilyIncome <= ₹3L, NBCFDC Term Loan is top match.
+    With annualFamilyIncome > ₹3L or missing, Anita falls back to General Term Loan.
     """
-    anita_existing = SchemeEligibilityInput(
-        loanAmount=1350000.0,
+    anita_nbcfdc = SchemeEligibilityInput(
+        loanAmount=1275000.0,
         projectCost=1500000.0,
         category="Dairy Farming",
         gender="female",
         socialCategory="OBC",
+        annualFamilyIncome=250000.0,
         locationType="rural",
         isNewEnterprise=False,
     )
-    standup = calculate_stand_up_india(anita_existing)
+    standup = calculate_stand_up_india(anita_nbcfdc)
     assert standup.isEligible is False
     assert standup.ineligibilityReason is not None
     assert "greenfield" in standup.ineligibilityReason.lower()
 
-    pmegp = calculate_pmegp(anita_existing)
+    pmegp = calculate_pmegp(anita_nbcfdc)
     assert pmegp.isEligible is False
     assert pmegp.ineligibilityReason is not None
     assert "new" in pmegp.ineligibilityReason.lower()
 
-    schemes = calculate_all_eligible_schemes(anita_existing)
+    schemes = calculate_all_eligible_schemes(anita_nbcfdc)
     top_matches = [s for s in schemes if s.isTopMatch]
     assert len(top_matches) == 1
     assert top_matches[0].isEligible is True
     assert top_matches[0].schemeId not in ("stand-up-india", "pmegp")
     assert top_matches[0].schemeId == "nbcfdc-term"
+    assert top_matches[0].interestRateAnnual == 8.0
+    assert top_matches[0].sanctionedLoanAmount == 1275000.0
+    assert top_matches[0].promoterContributionPercent == 15.0
+
+    # When annualFamilyIncome is > 3L or missing, Anita falls back to General Term Loan
+    anita_fallback = SchemeEligibilityInput(
+        loanAmount=1350000.0,
+        projectCost=1500000.0,
+        category="Dairy Farming",
+        gender="female",
+        socialCategory="OBC",
+        annualFamilyIncome=548400.0,
+        locationType="rural",
+        isNewEnterprise=False,
+    )
+    fallback_schemes = calculate_all_eligible_schemes(anita_fallback)
+    assert fallback_schemes[0].schemeId == "general-term-loan"
+    assert fallback_schemes[0].isTopMatch is True
+
+
+def test_nbcfdc_slabs_and_income_gate():
+    """
+    Verify NBCFDC official guidelines (nbcfdc.gov.in/nbcfdc/web/general-loan):
+    - Missing annualFamilyIncome -> ineligible & unconfirmed reason
+    - annualFamilyIncome > ₹3,00,000 -> ineligible
+    - 85% max finance (15% margin), ₹15L max loan
+    - Slabs: <= ₹5L (6%), > ₹5L to ₹10L (7%), > ₹10L to ₹15L (8%)
+    """
+    missing_income = calculate_nbcfdc(SchemeEligibilityInput(
+        loanAmount=425000.0,
+        projectCost=500000.0,
+        category="Dairy Farming",
+        gender="female",
+        socialCategory="OBC",
+        locationType="rural",
+    ))
+    assert missing_income.isEligible is False
+    assert missing_income.ineligibilityReason is not None
+    assert "unconfirmed" in missing_income.ineligibilityReason.lower()
+
+    high_income = calculate_nbcfdc(SchemeEligibilityInput(
+        loanAmount=425000.0,
+        projectCost=500000.0,
+        category="Dairy Farming",
+        gender="female",
+        socialCategory="OBC",
+        annualFamilyIncome=350000.0,
+        locationType="rural",
+    ))
+    assert high_income.isEligible is False
+
+    slab_6 = calculate_nbcfdc(SchemeEligibilityInput(
+        loanAmount=425000.0,
+        projectCost=500000.0,
+        category="Dairy Farming",
+        gender="female",
+        socialCategory="OBC",
+        annualFamilyIncome=200000.0,
+        locationType="rural",
+    ))
+    assert slab_6.isEligible is True
+    assert slab_6.sanctionedLoanAmount == 425000.0
+    assert slab_6.interestRateAnnual == 6.0
+
+    slab_7 = calculate_nbcfdc(SchemeEligibilityInput(
+        loanAmount=850000.0,
+        projectCost=1000000.0,
+        category="Dairy Farming",
+        gender="female",
+        socialCategory="OBC",
+        annualFamilyIncome=200000.0,
+        locationType="rural",
+    ))
+    assert slab_7.isEligible is True
+    assert slab_7.sanctionedLoanAmount == 850000.0
+    assert slab_7.interestRateAnnual == 7.0
+
+    slab_8_capped = calculate_nbcfdc(SchemeEligibilityInput(
+        loanAmount=1700000.0,
+        projectCost=2000000.0,
+        category="Dairy Farming",
+        gender="female",
+        socialCategory="OBC",
+        annualFamilyIncome=200000.0,
+        locationType="rural",
+    ))
+    assert slab_8_capped.isEligible is True
+    assert slab_8_capped.sanctionedLoanAmount == 1500000.0
+    assert slab_8_capped.interestRateAnnual == 8.0
 
 
 def test_existing_artisan_eligible_for_vishwakarma():

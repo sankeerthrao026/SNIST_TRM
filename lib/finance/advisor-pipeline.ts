@@ -30,6 +30,7 @@ export interface UserFinancialInput {
     simulatingSecondLoan?: boolean;
     gender?: string;
     socialCategory?: string;
+    annualFamilyIncome?: number;
     isNewEnterprise?: boolean;
     yearsInBusiness?: number;
   };
@@ -429,6 +430,7 @@ export function buildNormalizedFinancialContext(input: UserFinancialInput): Norm
     category: businessType,
     gender,
     socialCategory,
+    annualFamilyIncome: input.profile.annualFamilyIncome,
     locationType: 'rural',
     isNewEnterprise,
   });

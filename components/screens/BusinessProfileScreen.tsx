@@ -27,6 +27,11 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
   const [hasActiveLoan, setHasActiveLoan] = useState(profile?.hasActiveLoan || false);
   const [gender, setGender] = useState(profile?.gender || 'female');
   const [socialCategory, setSocialCategory] = useState(profile?.socialCategory || 'OBC');
+  const [annualFamilyIncome, setAnnualFamilyIncome] = useState<string>(
+    profile?.annualFamilyIncome !== undefined && profile?.annualFamilyIncome !== null
+      ? profile.annualFamilyIncome.toString()
+      : ''
+  );
   const [hasUdyamRegistration, setHasUdyamRegistration] = useState(profile?.hasUdyamRegistration || false);
   const [isNewEnterprise, setIsNewEnterprise] = useState<boolean>(
     profile?.isNewEnterprise ?? (profile?.yearsInBusiness && profile.yearsInBusiness > 0 ? false : true)
@@ -102,6 +107,8 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanMargin = parseFloat(marginCapital.replace(/[^\d]/g, '')) || 100000;
+    const cleanAnnualIncomeStr = annualFamilyIncome.replace(/[^\d]/g, '');
+    const parsedAnnualIncome = cleanAnnualIncomeStr ? parseFloat(cleanAnnualIncomeStr) : undefined;
     await updateProfile({
       name: name.trim() || profile.name,
       businessName: businessName.trim() || profile.businessName,
@@ -111,6 +118,7 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
       hasActiveLoan,
       gender,
       socialCategory,
+      annualFamilyIncome: parsedAnnualIncome,
       hasUdyamRegistration,
       isNewEnterprise,
       onboardingCompleted: true,
@@ -149,6 +157,7 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
               setHasActiveLoan(false);
               setGender('female');
               setSocialCategory('OBC');
+              setAnnualFamilyIncome('548400');
               setIsNewEnterprise(false);
             }}
             className="rounded-lg border bg-card px-3 py-2 text-xs font-medium text-foreground transition-all hover:bg-primary hover:text-primary-foreground shadow-xs cursor-pointer active:scale-95"
@@ -173,6 +182,7 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
               setHasActiveLoan(false);
               setGender('male');
               setSocialCategory('OBC');
+              setAnnualFamilyIncome('');
               setIsNewEnterprise(false);
             }}
             className="rounded-lg border bg-card px-3 py-2 text-xs font-medium text-foreground transition-all hover:bg-primary hover:text-primary-foreground shadow-xs cursor-pointer active:scale-95"
@@ -197,6 +207,7 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
               setHasActiveLoan(false);
               setGender('female');
               setSocialCategory('General');
+              setAnnualFamilyIncome('');
               setIsNewEnterprise(false);
             }}
             className="rounded-lg border bg-card px-3 py-2 text-xs font-medium text-foreground transition-all hover:bg-primary hover:text-primary-foreground shadow-xs cursor-pointer active:scale-95"
@@ -435,6 +446,21 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
               <option value="yes">{isTe ? 'ఉంది (Registered)' : 'Yes (Registered)'}</option>
             </select>
           </div>
+        </div>
+
+        {/* Optional Annual Family Income (₹) for NBCFDC */}
+        <div>
+          <label className="text-xs font-medium text-muted-foreground block mb-1">
+            {isTe ? 'వార్షిక కుటుంబ ఆదాయం (₹) — ఐచ్ఛికం (NBCFDC పథకానికి ₹3,00,000 లోపు)' : 'Annual Family Income (₹) — Optional (Required for NBCFDC ≤ ₹3,00,000)'}
+          </label>
+          <input
+            type="number"
+            min={0}
+            value={annualFamilyIncome}
+            onChange={(e) => setAnnualFamilyIncome(e.target.value)}
+            placeholder={isTe ? 'ఉదా. 250000' : 'e.g. 250000'}
+            className="w-full rounded-lg border bg-background px-3 py-2 text-xs outline-none focus:border-primary"
+          />
         </div>
 
         {/* New vs Existing Business Stage */}

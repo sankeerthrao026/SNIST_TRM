@@ -444,6 +444,7 @@ def generate_unified_business_plan(req: BusinessPlanRequest) -> BusinessPlanResp
         category=req.category,
         gender=req.gender,
         socialCategory=req.socialCategory,
+        annualFamilyIncome=req.annualFamilyIncome,
         locationType="rural" if "rural" in req.location.lower() or "telangana" in req.location.lower() else "rural",
         isNewEnterprise=req.isNewEnterprise,
     )

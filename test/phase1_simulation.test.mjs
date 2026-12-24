@@ -304,7 +304,7 @@ runTest('SSOT_01: Business Plan, Multi-Year, and Feasibility share identical cap
   const marginCap = 120000;
   const projectCost = 1200000;
 
-  // Case 1: Existing OBC woman Dairy -> NBCFDC Term Loan (10% margin = 120000, loan = 1080000, shortfall = 0)
+  // Case 1: Existing OBC woman Dairy with annualFamilyIncome <= ₹3L -> NBCFDC Term Loan (15% margin = 180000, loan = 1020000, 8% p.a., shortfall = 60000)
   const existingPlan = generateUnifiedBusinessPlan({
     entrepreneurName: 'Anita Sharma',
     businessName: 'Sharma Dairy Farm',
@@ -312,23 +312,41 @@ runTest('SSOT_01: Business Plan, Multi-Year, and Feasibility share identical cap
     category: 'Dairy Farming',
     gender: 'female',
     socialCategory: 'OBC',
+    annualFamilyIncome: 250000,
     isNewEnterprise: false,
     marginCapital: marginCap,
     projectCost: projectCost,
-    loanAmount: 1080000,
+    loanAmount: 1020000,
   });
 
   assert.equal(existingPlan.selectedSchemeId, 'nbcfdc-term');
   assert.equal(existingPlan.totalProjectCost, projectCost);
-  assert.equal(existingPlan.promoterMargin, 120000);
-  assert.equal(existingPlan.requestedLoanAmount, 1080000);
-  assert.equal(existingPlan.marginShortfall, 0);
+  assert.equal(existingPlan.promoterMargin, 180000);
+  assert.equal(existingPlan.requestedLoanAmount, 1020000);
+  assert.equal(existingPlan.interestRateAnnual, 8.0);
+  assert.equal(existingPlan.marginShortfall, 60000);
   assert.equal(existingPlan.multiYearProjections.assumptions.projectCost, projectCost);
-  assert.equal(existingPlan.multiYearProjections.assumptions.marginCapital, 120000);
+  assert.equal(existingPlan.multiYearProjections.assumptions.marginCapital, 180000);
   assert.equal(existingPlan.scenarioAnalysis.base.projectCost, projectCost);
-  assert.equal(existingPlan.scenarioAnalysis.base.marginCapital, 120000);
+  assert.equal(existingPlan.scenarioAnalysis.base.marginCapital, 180000);
 
-  // Case 2: New woman Dairy -> Stand-Up India (15% margin = 180000, loan = 1020000, shortfall = 60000)
+  // Case 2: Existing OBC woman Dairy with income > ₹3L at ₹15L project cost -> falls back to General Term Loan
+  const fallbackPlan = generateUnifiedBusinessPlan({
+    entrepreneurName: 'Anita Sharma',
+    businessName: 'Sharma Dairy Farm',
+    location: 'Warangal, Telangana',
+    category: 'Dairy Farming',
+    gender: 'female',
+    socialCategory: 'OBC',
+    annualFamilyIncome: 548400,
+    isNewEnterprise: false,
+    marginCapital: 150000,
+    projectCost: 1500000,
+    loanAmount: 1350000,
+  });
+  assert.equal(fallbackPlan.selectedSchemeId, 'general-term-loan');
+
+  // Case 3: New woman Dairy -> Stand-Up India (15% margin = 180000, loan = 1020000, shortfall = 60000)
   const newPlan = generateUnifiedBusinessPlan({
     entrepreneurName: 'Anita Sharma',
     businessName: 'Sharma Dairy Farm',

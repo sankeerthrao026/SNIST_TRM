@@ -15,6 +15,7 @@ class UserProfile(BaseModel):
     onboardingCompleted: bool = True
     gender: Optional[str] = "female"
     socialCategory: Optional[str] = "OBC"
+    annualFamilyIncome: Optional[float] = 548400.0
     language: str = "en"
     inputMode: str = "text"
     yearsInBusiness: Optional[int] = 6
@@ -37,6 +38,7 @@ class ProfileUpdate(BaseModel):
     onboardingCompleted: Optional[bool] = None
     gender: Optional[str] = None
     socialCategory: Optional[str] = None
+    annualFamilyIncome: Optional[float] = None
     language: Optional[str] = None
     inputMode: Optional[str] = None
     yearsInBusiness: Optional[int] = None
@@ -106,6 +108,7 @@ class SchemeEligibilityInput(BaseModel):
     category: str = Field(default="Dairy Farming", description="Business trade or enterprise type")
     gender: str = Field(default="female", description="Gender: female, male, other")
     socialCategory: str = Field(default="General", description="Social category: General, OBC, SC, ST")
+    annualFamilyIncome: Optional[float] = Field(default=None, description="Annual family income in INR")
     locationType: Literal["rural", "urban"] = Field(default="rural", description="Geographic location")
     isNewEnterprise: bool = Field(default=True, description="Whether this is a new greenfield enterprise")
     isArtisanTrade: Optional[bool] = Field(default=None, description="Explicit artisan craft flag")
@@ -373,6 +376,7 @@ class BusinessPlanRequest(BaseModel):
     category: str = "Dairy Farming"
     gender: str = "female"
     socialCategory: str = "OBC"
+    annualFamilyIncome: Optional[float] = None
     isNewEnterprise: bool = True
     marginCapital: float = 100000.0
     loanAmount: Optional[float] = None

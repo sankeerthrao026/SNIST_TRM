@@ -59,6 +59,7 @@ export interface BusinessPlanRequest {
   category: string;
   gender?: string;
   socialCategory?: string;
+  annualFamilyIncome?: number;
   isNewEnterprise?: boolean;
   marginCapital: number;
   loanAmount?: number;
@@ -406,6 +407,7 @@ export function generateUnifiedBusinessPlan(req: BusinessPlanRequest): UnifiedBu
     category: req.category,
     gender: req.gender || 'female',
     socialCategory: req.socialCategory || 'OBC',
+    annualFamilyIncome: req.annualFamilyIncome,
     locationType: 'rural',
     isNewEnterprise: req.isNewEnterprise ?? true,
   };

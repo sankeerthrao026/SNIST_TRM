@@ -70,6 +70,7 @@ export function BusinessPlanScreen() {
       category: profile.category,
       gender: profile.gender || 'female',
       socialCategory: profile.socialCategory || 'OBC',
+      annualFamilyIncome: profile.annualFamilyIncome,
       isNewEnterprise: profile.isNewEnterprise ?? true,
       marginCapital: userAvailableCapital || finance.marginCapital || 100000,
       loanAmount: finance.loanAmount || 900000,
@@ -116,6 +117,7 @@ export function BusinessPlanScreen() {
     profile.isNewEnterprise,
     profile.gender,
     profile.socialCategory,
+    profile.annualFamilyIncome,
     profile.category,
   ]);
 
@@ -317,7 +319,7 @@ export function BusinessPlanScreen() {
 
               <div className="rounded-xl border p-3.5 bg-muted/20">
                 <span className="text-[11px] text-muted-foreground block">
-                  {isTe ? `ప్రభుత్వ పథకం రుణం (${Math.round((plan.requestedLoanAmount / Math.max(1, plan.totalProjectCost)) * 100)}%)` : `Sanctioned Scheme Loan (${Math.round((plan.requestedLoanAmount / Math.max(1, plan.totalProjectCost)) * 100)}%)`}
+                  {isTe ? `ప్రభుత్వ పథకం రుణం (${Math.round((plan.requestedLoanAmount / Math.max(1, plan.totalProjectCost)) * 100)}%)` : `Estimated Scheme Loan (${Math.round((plan.requestedLoanAmount / Math.max(1, plan.totalProjectCost)) * 100)}%)`}
                 </span>
                 <strong className="text-lg font-bold font-sora text-emerald-700 dark:text-emerald-400 mt-0.5 block">
                   {formatINR(plan.requestedLoanAmount)}
@@ -647,7 +649,7 @@ export function BusinessPlanScreen() {
               <p>
                 {isTe
                   ? 'ఈ ప్రాజెక్ట్ ప్రతిపాదనలో తెలిపిన వివరాలన్నీ సత్యమైనవి. ప్రభుత్వం అందించే రాయితీ మరియు పథకం నిబంధనల ప్రకారం రుణం వినియోగించి సమయానికి వాయిదాలు చెల్లిస్తానని హామీ ఇస్తున్నాను.'
-                  : 'I hereby declare that all particulars furnished in this business plan proposal are true and accurate to the best of my knowledge. The sanctioned credit will be deployed strictly towards specified capital equipment and working capital with prompt installment compliance.'}
+                  : 'I hereby declare that all particulars furnished in this business plan proposal are true and accurate to the best of my knowledge. The estimated credit will be deployed strictly towards specified capital equipment and working capital with prompt installment compliance.'}
               </p>
             </div>
 

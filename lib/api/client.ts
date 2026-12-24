@@ -143,6 +143,7 @@ export interface FinanceAdviceRequest {
     simulatingSecondLoan?: boolean;
     gender?: string;
     socialCategory?: string;
+    annualFamilyIncome?: number;
     isNewEnterprise?: boolean;
   };
   logbookEntries?: any[];
@@ -411,6 +412,7 @@ export const apiClient = {
       category: string;
       gender: string;
       socialCategory: string;
+      annualFamilyIncome?: number | null;
       locationType: 'rural' | 'urban';
       isNewEnterprise?: boolean;
       isArtisanTrade?: boolean;
@@ -437,6 +439,7 @@ export const apiClient = {
       category: string;
       gender?: string;
       socialCategory?: string;
+      annualFamilyIncome?: number;
       isNewEnterprise?: boolean;
       marginCapital: number;
       loanAmount?: number;

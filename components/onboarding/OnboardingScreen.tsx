@@ -51,6 +51,11 @@ export function OnboardingScreen({ onComplete }: { onComplete?: () => void }) {
   const [hasActiveLoan, setHasActiveLoan] = useState(profile?.hasActiveLoan || false);
   const [gender, setGender] = useState(profile?.gender || 'female');
   const [socialCategory, setSocialCategory] = useState(profile?.socialCategory || 'OBC');
+  const [annualFamilyIncome, setAnnualFamilyIncome] = useState<string>(
+    profile?.annualFamilyIncome !== undefined && profile?.annualFamilyIncome !== null
+      ? profile.annualFamilyIncome.toString()
+      : ''
+  );
   const [isNewEnterprise, setIsNewEnterprise] = useState<boolean>(
     profile?.isNewEnterprise ?? (profile?.yearsInBusiness && profile.yearsInBusiness > 0 ? false : true)
   );
@@ -140,6 +145,7 @@ export function OnboardingScreen({ onComplete }: { onComplete?: () => void }) {
       setHasActiveLoan(false);
       setGender('female');
       setSocialCategory('OBC');
+      setAnnualFamilyIncome('548400');
       setIsNewEnterprise(false);
     } else if (presetKey === 'kirana') {
       if (isDemo) {
@@ -156,6 +162,7 @@ export function OnboardingScreen({ onComplete }: { onComplete?: () => void }) {
       setHasActiveLoan(false);
       setGender('male');
       setSocialCategory('OBC');
+      setAnnualFamilyIncome('');
       setIsNewEnterprise(false);
     } else if (presetKey === 'weaving') {
       if (isDemo) {
@@ -172,6 +179,7 @@ export function OnboardingScreen({ onComplete }: { onComplete?: () => void }) {
       setHasActiveLoan(false);
       setGender('female');
       setSocialCategory('General');
+      setAnnualFamilyIncome('');
       setIsNewEnterprise(false);
     }
   };
@@ -199,6 +207,8 @@ export function OnboardingScreen({ onComplete }: { onComplete?: () => void }) {
 
     setLoading(true);
     const cleanMargin = parseFloat(marginCapital.replace(/[^\d]/g, '')) || 0;
+    const cleanAnnualIncomeStr = annualFamilyIncome.replace(/[^\d]/g, '');
+    const parsedAnnualIncome = cleanAnnualIncomeStr ? parseFloat(cleanAnnualIncomeStr) : undefined;
 
     try {
       await updateProfile({
@@ -210,6 +220,7 @@ export function OnboardingScreen({ onComplete }: { onComplete?: () => void }) {
         hasActiveLoan,
         gender,
         socialCategory,
+        annualFamilyIncome: parsedAnnualIncome,
         isNewEnterprise,
         onboardingCompleted: true,
       });
@@ -540,6 +551,21 @@ export function OnboardingScreen({ onComplete }: { onComplete?: () => void }) {
                   <option value="General">{isTe ? 'జనరల్' : 'General'}</option>
                 </select>
               </div>
+            </div>
+
+            {/* Optional Annual Family Income (₹) for NBCFDC eligibility */}
+            <div>
+              <label className="text-xs font-medium text-muted-foreground block mb-1">
+                {isTe ? 'వార్షిక కుటుంబ ఆదాయం (₹) — ఐచ్ఛికం' : 'Annual Family Income (₹) — Optional'}
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={annualFamilyIncome}
+                onChange={(e) => setAnnualFamilyIncome(e.target.value)}
+                placeholder={isTe ? 'ఉదా. 250000 (NBCFDC అర్హతకు ₹3 లక్షల లోపు)' : 'e.g. 250000 (≤ ₹3,00,000 for NBCFDC)'}
+                className="w-full rounded-lg border bg-background px-3 py-2 text-xs outline-none focus:border-primary"
+              />
             </div>
 
             {/* New vs Existing Business Toggle */}

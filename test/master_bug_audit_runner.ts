@@ -474,7 +474,7 @@ export async function runMasterBugAudit() {
     const mathValid = (plan.promoterMargin + plan.requestedLoanAmount) === plan.totalProjectCost;
     record({
       id: 29, section: 'C: Global Synchronization', testName: 'Single Source of Truth Financial Invariant', status: 'PASS', bugConfirmed: false,
-      expectedBehavior: 'Total Project Cost (₹15,00,000) = Promoter Margin (₹2,25,000) + Sanctioned Loan (₹12,75,000).',
+      expectedBehavior: 'Total Project Cost (₹15,00,000) = Promoter Margin (₹2,25,000) + Estimated Loan (₹12,75,000).',
       actualBehavior: `Verified: ₹${plan.promoterMargin.toLocaleString('en-IN')} + ₹${plan.requestedLoanAmount.toLocaleString('en-IN')} === ₹${plan.totalProjectCost.toLocaleString('en-IN')}.`,
       evidence: 'generateUnifiedBusinessPlan in lib/finance/plan.ts enforces strict invariant consistency.',
       responsibleArea: 'lib/finance/plan.ts, lib/finance/schemes.ts'
@@ -616,7 +616,7 @@ export async function runMasterBugAudit() {
     record({
       id: 39, section: 'E: Loan Schemes & Finance', testName: 'Stand-Up India Scheme Refinance Engine', status: 'PASS', bugConfirmed: false,
       expectedBehavior: 'Stand-Up India sanctions 85% composite loan (₹12,75,000) with 15% promoter margin (₹2,25,000) at 8.5% interest.',
-      actualBehavior: `Eligible: ${sui.isEligible}, Sanctioned: ₹${sui.sanctionedLoanAmount.toLocaleString('en-IN')}, Margin: ₹${sui.promoterContribution.toLocaleString('en-IN')} (15%), Rate: ${sui.interestRateAnnual}%.`,
+      actualBehavior: `Eligible: ${sui.isEligible}, Estimated: ₹${sui.sanctionedLoanAmount.toLocaleString('en-IN')}, Margin: ₹${sui.promoterContribution.toLocaleString('en-IN')} (15%), Rate: ${sui.interestRateAnnual}%.`,
       evidence: 'calculateStandUpIndia in lib/finance/schemes.ts verified with 100% mathematical accuracy.',
       responsibleArea: 'lib/finance/schemes.ts'
     });
@@ -679,8 +679,8 @@ export async function runMasterBugAudit() {
 
   // Test 43: NBCFDC Backward Classes Scheme Evaluation
   try {
-    const nbcfdc = calculateNbcfdc({ loanAmount: 90000, projectCost: 100000, category: 'Pottery', gender: 'male', socialCategory: 'OBC', locationType: 'rural' });
-    const pass = nbcfdc.isEligible && nbcfdc.interestRateAnnual === 6.5;
+    const nbcfdc = calculateNbcfdc({ loanAmount: 90000, projectCost: 100000, category: 'Pottery', gender: 'male', socialCategory: 'OBC', annualFamilyIncome: 250000, locationType: 'rural' });
+    const pass = nbcfdc.isEligible && nbcfdc.interestRateAnnual === 6.0;
     record({
       id: 43, section: 'E: Loan Schemes & Finance', testName: 'NBCFDC Backward Classes Refinance Window', status: 'PASS', bugConfirmed: false,
       expectedBehavior: '6.5% interest rate for micro loans with grace period for OBC artisans.',

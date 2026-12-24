@@ -63,6 +63,7 @@ export interface UserProfile {
   onboardingCompleted?: boolean;
   gender?: string;
   socialCategory?: string;
+  annualFamilyIncome?: number;
   hasUdyamRegistration?: boolean;
   isNewEnterprise?: boolean;
   yearsInBusiness?: number;
@@ -208,6 +209,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         onboardingCompleted: true,
         gender: 'female',
         socialCategory: 'OBC',
+        annualFamilyIncome: 548400,
         isNewEnterprise: false,
       };
     }
@@ -447,10 +449,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (isFirebaseConfigured && firestoreInstance && userId && !isDemoUser) {
       try {
         const userDocRef = doc(firestoreInstance, 'users', userId);
-        await setDoc(userDocRef, {
-          ...next,
-          updatedAt: Date.now(),
-        }, { merge: true });
+        const firestorePayload = Object.fromEntries(
+          Object.entries({
+            ...next,
+            updatedAt: Date.now(),
+          }).filter(([, v]) => v !== undefined)
+        );
+        await setDoc(userDocRef, firestorePayload, { merge: true });
       } catch (e: any) {
         console.warn('Failed to save profile to Firestore:', e);
         if (e?.code === 'permission-denied') {
@@ -623,6 +628,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         simulatingSecondLoan: false,
         onboardingCompleted: true,
         isNewEnterprise: false,
+        annualFamilyIncome: 548400,
       });
       if (isDemoUser) {
         setEntries(INITIAL_DEMO_ENTRIES);
@@ -641,6 +647,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         simulatingSecondLoan: false,
         onboardingCompleted: true,
         isNewEnterprise: false,
+        annualFamilyIncome: 548400,
       });
       if (isDemoUser) {
         setEntries(INITIAL_WEAVING_ENTRIES);
@@ -659,6 +666,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         simulatingSecondLoan: false,
         onboardingCompleted: true,
         isNewEnterprise: false,
+        annualFamilyIncome: 548400,
       });
       if (isDemoUser) {
         setEntries(INITIAL_KIRANA_ENTRIES);
@@ -716,6 +724,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       category: profile.category || 'Dairy Farming',
       gender: inferredGender,
       socialCategory: profile.socialCategory || 'OBC',
+      annualFamilyIncome: profile.annualFamilyIncome,
       locationType: 'rural',
       isNewEnterprise: profile.isNewEnterprise ?? true,
     });
@@ -726,6 +735,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     profile.gender,
     profile.name,
     profile.socialCategory,
+    profile.annualFamilyIncome,
     profile.isNewEnterprise,
   ]);
 
