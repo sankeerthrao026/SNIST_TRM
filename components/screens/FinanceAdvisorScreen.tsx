@@ -19,7 +19,7 @@ import {
   WorkingCapitalBreakdown,
   SeasonalMoratoriumAdvice,
 } from '@/lib/api/client';
-import { calculateAllEligibleSchemes, SchemeCalculationResult } from '@/lib/finance/schemes';
+import { SchemeCalculationResult } from '@/lib/finance/schemes';
 import {
   isSpeechRecognitionSupported,
   isMediaRecordingSupported,
@@ -87,6 +87,11 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
     healthScore,
     selectedSchemeId,
     setSelectedSchemeId,
+    allSchemes: allCalculatedSchemes,
+    activeScheme,
+    userAvailableCapital,
+    requiredMargin,
+    marginShortfall,
     pendingRiskHandoff,
     dismissRiskHandoff,
   } = useApp();
@@ -96,37 +101,19 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   // Secondary deep-dive tabs (Bug #5)
   const [deepDiveTab, setDeepDiveTab] = useState<'amortization' | 'working_capital' | 'moratorium'>('amortization');
 
-  // Demographic state (synced with profile or interactive selector)
-  const [selectedGender, setSelectedGender] = useState<string>(
-    profile.gender || (profile.name.toLowerCase().includes('anita') || profile.name.toLowerCase().includes('lakshmi') ? 'female' : 'male')
-  );
-  const [selectedSocialCategory, setSelectedSocialCategory] = useState<string>(
-    profile.socialCategory || 'OBC'
-  );
+  // Demographic state (synced with profile)
+  const selectedGender =
+    profile.gender || (profile.name.toLowerCase().includes('anita') || profile.name.toLowerCase().includes('lakshmi') ? 'female' : 'male');
+  const selectedSocialCategory = profile.socialCategory || 'OBC';
+  const setSelectedGender = (g: string) => {
+    void updateProfile({ gender: g });
+  };
+  const setSelectedSocialCategory = (cat: string) => {
+    void updateProfile({ socialCategory: cat });
+  };
 
   // Working capital ratio slider (null = use category baseline default)
   const [customWcRatio, setCustomWcRatio] = useState<number | null>(null);
-
-  // Pure deterministic multi-scheme calculations for MUDRA, PM Vishwakarma, Stand-Up India, PMEGP, NBCFDC
-  const allCalculatedSchemes = useMemo<SchemeCalculationResult[]>(() => {
-    return calculateAllEligibleSchemes({
-      loanAmount: finance.loanAmount,
-      category: profile.category,
-      gender: selectedGender,
-      socialCategory: selectedSocialCategory,
-      locationType: 'rural',
-      isNewEnterprise: true,
-    });
-  }, [finance.loanAmount, profile.category, selectedGender, selectedSocialCategory]);
-
-  useEffect(() => {
-    if (!selectedSchemeId || !allCalculatedSchemes.some((s) => s.schemeId === selectedSchemeId)) {
-      const topMatch = allCalculatedSchemes.find((s) => s.isTopMatch) || allCalculatedSchemes[0];
-      if (topMatch) setSelectedSchemeId(topMatch.schemeId);
-    }
-  }, [allCalculatedSchemes, selectedSchemeId, setSelectedSchemeId]);
-
-  const activeScheme = allCalculatedSchemes.find((s) => s.schemeId === selectedSchemeId) || allCalculatedSchemes[0];
 
   // Advisory API state
   const [adviceData, setAdviceData] = useState<FinanceAdviceResponse | null>(null);
@@ -552,7 +539,7 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
     ? finance.amortizationSchedule
     : finance.amortizationSchedule.slice(0, 8);
 
-  const isMicro = finance.scheme.id === 'micro-finance';
+  const isMicro = finance.scheme.id.includes('micro') || finance.scheme.id.includes('shishu');
   const totalInterest = finance.amortizationSchedule.reduce((sum, item) => sum + item.interestPaid, 0);
   const totalRepayment = finance.loanAmount + totalInterest;
 
@@ -725,12 +712,18 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
           <div className="rounded-xl border bg-background p-3.5 flex flex-col justify-between">
             <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
               <span>{t.stepCapital}</span>
-              <span className="text-primary font-bold">10%</span>
+              <span className="text-primary font-bold">{finance.marginPercentage}%</span>
             </div>
             <p className="mt-2 text-base font-bold font-sora text-foreground">
-              <AnimatedNumber value={finance.marginCapital} formatter={formatINR} />
+              <AnimatedNumber value={requiredMargin} formatter={formatINR} />
             </p>
-            <p className="mt-1 text-[10px] text-muted-foreground">{isTe ? 'ప్రమోటర్ సొంత వాటా' : 'Promoter equity stake'}</p>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              {marginShortfall > 0
+                ? (isTe
+                    ? `లోటు: ${formatINR(marginShortfall)} (మీ వద్ద ${formatINR(userAvailableCapital)})`
+                    : `Shortfall: ${formatINR(marginShortfall)} (Have ${formatINR(userAvailableCapital)})`)
+                : (isTe ? 'ప్రమోటర్ సొంత వాటా' : 'Promoter equity stake')}
+            </p>
           </div>
 
           {/* Step 2: Project Cost */}
@@ -742,26 +735,28 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
             <p className="mt-2 text-base font-bold font-sora text-foreground">
               <AnimatedNumber value={finance.projectCost} formatter={formatINR} />
             </p>
-            <p className="mt-1 text-[10px] text-muted-foreground">{isTe ? 'మొత్తం ప్రాజెక్ట్ వ్యయం' : 'Capital ÷ 0.10 formula'}</p>
+            <p className="mt-1 text-[10px] text-muted-foreground">{isTe ? 'మొత్తం ప్రాజెక్ట్ వ్యయం' : 'Total project outlay'}</p>
           </div>
 
           {/* Step 3: Loan Requirement */}
           <div className="rounded-xl border bg-background p-3.5 flex flex-col justify-between">
             <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
               <span>{t.stepLoan}</span>
-              <span className="text-amber-700 dark:text-amber-400 font-bold">90%</span>
+              <span className="text-amber-700 dark:text-amber-400 font-bold">{finance.loanPercentage}%</span>
             </div>
             <p className="mt-2 text-base font-bold font-sora text-emerald-800 dark:text-emerald-400">
               <AnimatedNumber value={finance.loanAmount} formatter={formatINR} />
             </p>
-            <p className="mt-1 text-[10px] text-muted-foreground">{isTe ? 'బ్యాంకు రుణం (90%)' : 'Institutional credit'}</p>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              {isTe ? `బ్యాంకు రుణం (${finance.loanPercentage}%)` : `Institutional credit (${finance.loanPercentage}%)`}
+            </p>
           </div>
 
           {/* Step 4: Scheme Routing */}
           <div className="rounded-xl border bg-primary/5 border-primary/20 p-3.5 flex flex-col justify-between">
             <div className="flex items-center justify-between text-[11px] font-semibold text-primary">
               <span>{t.stepScheme}</span>
-              <span className="font-bold">{isMicro ? (isTe ? 'మైక్రో' : 'Micro') : (isTe ? 'టర్మ్' : 'Term')}</span>
+              <span className="font-bold">{finance.scheme.interestRateAnnual}% p.a.</span>
             </div>
             <p className="mt-2 text-sm font-bold font-sora text-primary truncate">
               {isTe ? finance.scheme.nameTe : finance.scheme.name}
@@ -781,6 +776,22 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
             <p className="mt-1 text-[10px] text-muted-foreground">{isTe ? 'తగ్గుతున్న అసలుపై వడ్డీ' : 'Reducing balance'}</p>
           </div>
         </div>
+
+        {marginShortfall > 0 && (
+          <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-950 dark:text-amber-200">
+            <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <strong className="font-semibold">
+                {isTe ? `మార్జిన్ లోటు: ${formatINR(marginShortfall)}` : `Margin Shortfall: ${formatINR(marginShortfall)}`}
+              </strong>
+              <p className="mt-0.5 text-[11px] leading-relaxed">
+                {isTe
+                  ? `${activeScheme.schemeNameTe} పథకం కింద ${formatINR(finance.projectCost)} ప్రాజెక్ట్ వ్యయానికి ${formatINR(requiredMargin)} (${finance.marginPercentage}% స్వంత వాటా) అవసరం, కానీ మీ వద్ద ${formatINR(userAvailableCapital)} మాత్రమే ఉంది. అదనంగా ${formatINR(marginShortfall)} సమకూర్చుకోవాలి.`
+                  : `${activeScheme.schemeName} requires ${formatINR(requiredMargin)} (${finance.marginPercentage}% promoter margin) on a ${formatINR(finance.projectCost)} project, while your available capital is ${formatINR(userAvailableCapital)}. You need to arrange ${formatINR(marginShortfall)} additional margin.`}
+              </p>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* ========================================================================= */}

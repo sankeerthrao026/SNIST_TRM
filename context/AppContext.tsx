@@ -4,10 +4,15 @@ import React, { createContext, useContext, useState, useEffect, useMemo, useCall
 import { Language, getDictionary } from '@/lib/i18n';
 import {
   calculateFinancePlan,
+  buildFinanceAnalysisFromScheme,
   calculateFinancialHealthScore,
   FinanceAnalysisResult,
   FinancialHealthScoreResult,
 } from '@/lib/finance/engine';
+import {
+  calculateAllEligibleSchemes,
+  SchemeCalculationResult,
+} from '@/lib/finance/schemes';
 import {
   calculateCreditReadiness,
   CreditReadinessResult,
@@ -59,6 +64,7 @@ export interface UserProfile {
   gender?: string;
   socialCategory?: string;
   hasUdyamRegistration?: boolean;
+  isNewEnterprise?: boolean;
   yearsInBusiness?: number;
   numberCattle?: number;
   primaryActivity?: string;
@@ -87,6 +93,11 @@ export interface AppContextType {
   // Scheme Selection & Simulation Handover (Bug #4)
   selectedSchemeId: string | null;
   setSelectedSchemeId: (id: string | null) => void;
+  allSchemes: SchemeCalculationResult[];
+  activeScheme: SchemeCalculationResult;
+  userAvailableCapital: number;
+  requiredMargin: number;
+  marginShortfall: number;
 
   // Logbook
   entries: LogbookEntry[];
@@ -182,6 +193,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         hasActiveLoan: false,
         simulatingSecondLoan: false,
         onboardingCompleted: false,
+        isNewEnterprise: true,
       };
     }
     if (user?.isDemo) {
@@ -196,6 +208,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         onboardingCompleted: true,
         gender: 'female',
         socialCategory: 'OBC',
+        isNewEnterprise: false,
       };
     }
     return {
@@ -207,6 +220,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       hasActiveLoan: false,
       simulatingSecondLoan: false,
       onboardingCompleted: false,
+      isNewEnterprise: true,
     };
   });
 
@@ -253,7 +267,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const savedDemoProfile = typeof window !== 'undefined' ? localStorage.getItem(profileKey) : null;
       if (savedDemoProfile) {
         try {
-          setProfile(JSON.parse(savedDemoProfile));
+          const parsed = JSON.parse(savedDemoProfile) as UserProfile;
+          setProfile({
+            ...parsed,
+            isNewEnterprise: parsed.isNewEnterprise ?? (parsed.yearsInBusiness && parsed.yearsInBusiness > 0 ? false : false),
+          });
         } catch {
           setProfile(presetProfile);
         }
@@ -287,7 +305,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const userDocRef = doc(firestoreInstance, 'users', userId);
           const snap = await getDoc(userDocRef);
           if (snap.exists()) {
-            const remoteProfile = snap.data() as UserProfile;
+            const rawRemote = snap.data() as UserProfile;
+            const remoteProfile: UserProfile = {
+              ...rawRemote,
+              isNewEnterprise: rawRemote.isNewEnterprise ?? (rawRemote.yearsInBusiness && rawRemote.yearsInBusiness > 0 ? false : true),
+            };
             setProfile(remoteProfile);
             profileFound = true;
             setProfileStatus(
@@ -326,7 +348,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           try {
             const parsed = JSON.parse(cached);
             if (parsed && typeof parsed === 'object' && parsed.name) {
-              setProfile(parsed);
+              const normalized: UserProfile = {
+                ...parsed,
+                isNewEnterprise: parsed.isNewEnterprise ?? (parsed.yearsInBusiness && parsed.yearsInBusiness > 0 ? false : true),
+              };
+              setProfile(normalized);
               profileFound = true;
               setProfileStatus(
                 parsed.onboardingCompleted && parsed.location?.trim()
@@ -350,6 +376,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           hasActiveLoan: false,
           simulatingSecondLoan: false,
           onboardingCompleted: false,
+          isNewEnterprise: true,
         };
         setProfile(freshProfile);
 
@@ -581,6 +608,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const isDemoUser = Boolean(user?.isDemo || userId.startsWith('demo-') || userId.startsWith('demo_') || userId === 'demo-user');
     const realUserName = profile.name || user?.name || user?.email?.split('@')[0] || 'Entrepreneur';
 
+    if (presetKey !== 'risk_case') {
+      setSelectedSchemeId(null);
+    }
+
     if (presetKey === 'dairy') {
       updateProfile({
         name: isDemoUser ? 'Anita Sharma' : realUserName,
@@ -591,6 +622,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         hasActiveLoan: false,
         simulatingSecondLoan: false,
         onboardingCompleted: true,
+        isNewEnterprise: false,
       });
       if (isDemoUser) {
         setEntries(INITIAL_DEMO_ENTRIES);
@@ -608,6 +640,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         hasActiveLoan: false,
         simulatingSecondLoan: false,
         onboardingCompleted: true,
+        isNewEnterprise: false,
       });
       if (isDemoUser) {
         setEntries(INITIAL_WEAVING_ENTRIES);
@@ -625,6 +658,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         hasActiveLoan: false,
         simulatingSecondLoan: false,
         onboardingCompleted: true,
+        isNewEnterprise: false,
       });
       if (isDemoUser) {
         setEntries(INITIAL_KIRANA_ENTRIES);
@@ -667,6 +701,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const localFinance = useMemo(() => {
     return calculateFinancePlan(profile.marginCapital);
   }, [profile.marginCapital]);
+
+  // Unified Scheme Engine & Single Source of Truth across all screens
+  const allSchemes = useMemo<SchemeCalculationResult[]>(() => {
+    const inferredGender =
+      profile.gender ||
+      ((profile.name || '').toLowerCase().includes('anita') ||
+      (profile.name || '').toLowerCase().includes('lakshmi')
+        ? 'female'
+        : 'male');
+    return calculateAllEligibleSchemes({
+      loanAmount: localFinance.loanAmount,
+      projectCost: localFinance.projectCost,
+      category: profile.category || 'Dairy Farming',
+      gender: inferredGender,
+      socialCategory: profile.socialCategory || 'OBC',
+      locationType: 'rural',
+      isNewEnterprise: profile.isNewEnterprise ?? true,
+    });
+  }, [
+    localFinance.loanAmount,
+    localFinance.projectCost,
+    profile.category,
+    profile.gender,
+    profile.name,
+    profile.socialCategory,
+    profile.isNewEnterprise,
+  ]);
+
+  const activeScheme = useMemo<SchemeCalculationResult>(() => {
+    if (selectedSchemeId) {
+      const matched = allSchemes.find((s) => s.schemeId === selectedSchemeId && s.isEligible);
+      if (matched) return matched;
+    }
+    return (
+      allSchemes.find((s) => s.isTopMatch && s.isEligible) ||
+      allSchemes.find((s) => s.isEligible) ||
+      allSchemes[0]
+    );
+  }, [allSchemes, selectedSchemeId]);
+
+  const unifiedFinance = useMemo<FinanceAnalysisResult>(() => {
+    return buildFinanceAnalysisFromScheme(activeScheme);
+  }, [activeScheme]);
+
+  const userAvailableCapital = profile.marginCapital || 0;
+  const requiredMargin = activeScheme.promoterContribution;
+  const marginShortfall = Math.max(0, requiredMargin - userAvailableCapital);
 
   // Unified Deterministic 30/40/30 Alternative Credit Scoring Engine (Bug #6)
   const localCreditReadiness: CreditReadinessResult = useMemo(() => {
@@ -741,8 +822,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     periodCashFlows.previousNetCashFlow,
   ]);
 
-  // Active States: Source of truth defaults to local fallback on mount, then updates from FastAPI backend
-  const [finance, setFinance] = useState<FinanceAnalysisResult>(localFinance);
+  // Active States: Source of truth for finance is unifiedFinance (activeScheme), while health/risk can sync from backend
+  const finance = unifiedFinance;
   const [healthScore, setHealthScore] = useState<FinancialHealthScoreResult>(localHealthScore);
   const [creditReadiness, setCreditReadiness] = useState<CreditReadinessResult>(localCreditReadiness);
   const [detectedRisks, setDetectedRisks] = useState<DetectedRisk[]>(localDetectedRisks);
@@ -753,12 +834,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Keep local fallback synced if in local_fallback mode
   useEffect(() => {
     if (backendMode === 'local_fallback') {
-      setFinance(localFinance);
       setHealthScore(localHealthScore);
       setCreditReadiness(localCreditReadiness);
       setDetectedRisks(localDetectedRisks);
     }
-  }, [localFinance, localHealthScore, localCreditReadiness, localDetectedRisks, backendMode]);
+  }, [localHealthScore, localCreditReadiness, localDetectedRisks, backendMode]);
 
   // Asynchronously query FastAPI backend
   const refreshBackendData = useCallback(async () => {
@@ -800,18 +880,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ]);
 
       if (financeRes.success && financeRes.data) {
-        // FastAPI Backend is LIVE! Use it as single source of truth
-        const bData = financeRes.data;
-        setFinance({
-          ...bData,
-          marginPercentage: Math.round((bData.marginCapital / bData.projectCost) * 100) || 10,
-          loanPercentage: Math.round((bData.loanAmount / bData.projectCost) * 100) || 90,
-          scheme: {
-            ...bData.scheme,
-            id: bData.scheme.id as 'micro-finance' | 'term-loan',
-          },
-        });
-
+        // FastAPI Backend is LIVE! Keep unifiedFinance as Single Source of Truth for scheme & capital figures.
         if (riskRes.success && riskRes.data) {
           setDetectedRisks(riskRes.data.detectedRisks);
         } else {
@@ -845,7 +914,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setBackendError(null);
       } else {
         // Backend returned failure or unreachable -> fallback to local calculation
-        setFinance(localFinance);
         setHealthScore(localHealthScore);
         setCreditReadiness(localCreditReadiness);
         setDetectedRisks(localDetectedRisks);
@@ -853,7 +921,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setBackendError(financeRes.error || 'FastAPI backend server offline');
       }
     } catch (err: any) {
-      setFinance(localFinance);
       setHealthScore(localHealthScore);
       setCreditReadiness(localCreditReadiness);
       setDetectedRisks(localDetectedRisks);
@@ -940,6 +1007,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ),
         selectedSchemeId,
         setSelectedSchemeId,
+        allSchemes,
+        activeScheme,
+        userAvailableCapital,
+        requiredMargin,
+        marginShortfall,
         entries,
         addNewEntry,
         updateEntry,

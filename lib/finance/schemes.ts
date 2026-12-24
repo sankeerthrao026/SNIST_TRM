@@ -31,6 +31,7 @@ export interface SchemeCalculationResult {
   agency: string;
   isEligible: boolean;
   ineligibilityReason?: string;
+  ineligibilityReasonTe?: string;
   maxEligibleLoan: number;
   requestedLoanAmount: number;
   sanctionedLoanAmount: number;
@@ -334,7 +335,9 @@ export function calculatePmVishwakarma(inp: SchemeEligibilityInput): SchemeCalcu
 export function calculateStandUpIndia(inp: SchemeEligibilityInput): SchemeCalculationResult {
   const isWoman = ['female', 'woman', 'f'].includes(inp.gender.toLowerCase());
   const isScSt = ['SC', 'ST'].includes(inp.socialCategory.toUpperCase());
-  const isEligible = isWoman || isScSt;
+  const isQualifyingPromoter = isWoman || isScSt;
+  const isNewEnterprise = inp.isNewEnterprise !== false;
+  const isEligible = isQualifyingPromoter && isNewEnterprise;
 
   const maxLoan = 10000000;
   const minLoan = 1000000;
@@ -365,6 +368,19 @@ export function calculateStandUpIndia(inp: SchemeEligibilityInput): SchemeCalcul
 
   const emiData = calculateReducingEmi(sanctioned, interestRate, tenureMonths, moratoriumMonths);
 
+  let ineligibilityReason: string | undefined;
+  let ineligibilityReasonTe: string | undefined;
+  if (!isQualifyingPromoter && !isNewEnterprise) {
+    ineligibilityReason = 'Stand-Up India is statutorily reserved for Women and SC/ST entrepreneurs setting up new (greenfield) enterprises; existing businesses are not eligible.';
+    ineligibilityReasonTe = 'స్టాండ్-అప్ ఇండియా పథకం కేవలం కొత్తగా వ్యాపారం ప్రారంభించే మహిళలు మరియు SC/ST లకు మాత్రమే వర్తిస్తుంది; ఇప్పటికే నడుస్తున్న వ్యాపారాలకు వర్తించదు.';
+  } else if (!isNewEnterprise) {
+    ineligibilityReason = 'Stand-Up India is strictly for greenfield (new) enterprises only; existing businesses seeking expansion or working capital are not eligible.';
+    ineligibilityReasonTe = 'స్టాండ్-అప్ ఇండియా కేవలం కొత్త (గ్రీన్‌ఫీల్డ్) వ్యాపారాలకు మాత్రమే; ఇప్పటికే ఉన్న వ్యాపారాల విస్తరణకు వర్తించదు.';
+  } else if (!isQualifyingPromoter) {
+    ineligibilityReason = 'Stand-Up India is statutorily reserved for Women and SC/ST entrepreneurs setting up greenfield enterprises.';
+    ineligibilityReasonTe = 'స్టాండ్-అప్ ఇండియా పథకం మహిళలు మరియు SC/ST పారిశ్రామికవేత్తలకు మాత్రమే ప్రత్యేకించబడింది.';
+  }
+
   return {
     schemeId: 'stand-up-india',
     schemeName: 'Stand-Up India Scheme',
@@ -372,9 +388,8 @@ export function calculateStandUpIndia(inp: SchemeEligibilityInput): SchemeCalcul
     category: 'Greenfield Enterprise (SC/ST & Women)',
     agency: 'SIDBI & Scheduled Commercial Banks',
     isEligible,
-    ineligibilityReason: isEligible
-      ? undefined
-      : 'Stand-Up India is statutorily reserved for Women and SC/ST entrepreneurs setting up greenfield enterprises.',
+    ineligibilityReason,
+    ineligibilityReasonTe,
     maxEligibleLoan: maxLoan,
     requestedLoanAmount: amount,
     sanctionedLoanAmount: sanctioned,
@@ -449,6 +464,13 @@ export function calculatePmegp(inp: SchemeEligibilityInput): SchemeCalculationRe
   const emiData = calculateReducingEmi(sanctioned, interestRate, tenureMonths, moratoriumMonths);
   const specialTag = isSpecialCategory ? 'Special Category (Women/SC/ST/OBC)' : 'General Category';
   const locTag = isRural ? 'Rural' : 'Urban';
+  const isNewEnterprise = inp.isNewEnterprise !== false;
+  const pmegpIneligibility = !isNewEnterprise
+    ? 'PMEGP primary capital subsidy is strictly for setting up new micro-enterprises (greenfield projects); existing units are not eligible for fresh setup subsidy.'
+    : undefined;
+  const pmegpIneligibilityTe = !isNewEnterprise
+    ? 'పీఎంఈజీపీ సబ్సిడీ కేవలం కొత్తగా ప్రారంభించే సూక్ష్మ పరిశ్రమలకు మాత్రమే వర్తిస్తుంది; ఇప్పటికే నడుస్తున్న వ్యాపారాలకు కొత్త యూనిట్ సబ్సిడీ వర్తించదు.'
+    : undefined;
 
   return {
     schemeId: 'pmegp',
@@ -456,7 +478,9 @@ export function calculatePmegp(inp: SchemeEligibilityInput): SchemeCalculationRe
     schemeNameTe: `పీఎంఈజీపీ సబ్సిడీ పథకం (${subsidyPercent}% సబ్సిడీ)`,
     category: 'Credit-Linked Capital Subsidy',
     agency: 'KVIC, KVIB & District Industries Centre (DIC)',
-    isEligible: true,
+    isEligible: isNewEnterprise,
+    ineligibilityReason: pmegpIneligibility,
+    ineligibilityReasonTe: pmegpIneligibilityTe,
     maxEligibleLoan: maxLoan,
     requestedLoanAmount: amount,
     sanctionedLoanAmount: sanctioned,
@@ -581,17 +605,20 @@ export function calculateAllEligibleSchemes(inp: SchemeEligibilityInput): Scheme
   const isScSt = ['SC', 'ST'].includes(inp.socialCategory.toUpperCase());
   const isObc = inp.socialCategory.toUpperCase() === 'OBC';
   const isArtisan = inp.isArtisanTrade !== undefined ? inp.isArtisanTrade : isArtisanCategory(inp.category);
+  const isNewEnterprise = inp.isNewEnterprise !== false;
 
   const evalAmount = inp.loanAmount || (inp.projectCost ? inp.projectCost * 0.85 : 500000);
   let topId = 'mudra-kishore';
   if (isArtisan && evalAmount <= 300000) {
     topId = 'pm-vishwakarma';
-  } else if ((isWoman || isScSt) && (evalAmount >= 1000000 || (inp.projectCost && inp.projectCost >= 1000000))) {
+  } else if (isNewEnterprise && (isWoman || isScSt) && (evalAmount >= 1000000 || (inp.projectCost && inp.projectCost >= 1000000))) {
     topId = 'stand-up-india';
-  } else if ((isWoman || isScSt || isObc) && evalAmount > 140000 && evalAmount < 1000000) {
+  } else if (isNewEnterprise && (isWoman || isScSt || isObc) && evalAmount > 140000 && evalAmount < 1000000) {
     topId = 'pmegp';
   } else if (isObc && evalAmount <= 140000) {
     topId = 'nbcfdc-micro';
+  } else if (isObc && evalAmount > 140000) {
+    topId = 'nbcfdc-term';
   } else if (evalAmount <= 50000) {
     topId = 'mudra-shishu';
   } else if (evalAmount > 500000) {
@@ -599,15 +626,10 @@ export function calculateAllEligibleSchemes(inp: SchemeEligibilityInput): Scheme
   }
 
   for (const r of results) {
-    if (r.schemeId === topId) {
+    if (r.schemeId === topId && r.isEligible) {
       r.isTopMatch = true;
       break;
     }
-  }
-
-  if (!results.some((r) => r.isTopMatch)) {
-    const firstEligible = results.find((r) => r.isEligible);
-    if (firstEligible) firstEligible.isTopMatch = true;
   }
 
   results.sort((a, b) => {
@@ -617,6 +639,57 @@ export function calculateAllEligibleSchemes(inp: SchemeEligibilityInput): Scheme
     if (subDiff !== 0) return subDiff;
     return a.interestRateAnnual - b.interestRateAnnual;
   });
+
+  if (!results.some((r) => r.isTopMatch)) {
+    const firstEligible = results.find((r) => r.isEligible);
+    if (firstEligible) firstEligible.isTopMatch = true;
+  }
+
+  if (!results.some((r) => r.isEligible)) {
+    const pCostCheck = inp.projectCost && inp.projectCost > 0 ? inp.projectCost : Math.round(evalAmount / 0.9);
+    const isMicro = pCostCheck <= 140000;
+    const rate = isMicro ? 6.5 : 8.0;
+    const tenureYears = isMicro ? 3 : 7;
+    const tenureMonths = tenureYears * 12;
+    const moratoriumMonths = isMicro ? 3 : 6;
+    const sanctioned = evalAmount;
+    const promoterContrib = Math.max(0, pCostCheck - sanctioned);
+    const emiData = calculateReducingEmi(sanctioned, rate, tenureMonths, moratoriumMonths);
+    results.unshift({
+      schemeId: isMicro ? 'general-micro-finance' : 'general-term-loan',
+      schemeName: isMicro ? 'General Micro Finance (Baseline)' : 'General Term Loan (Baseline)',
+      schemeNameTe: isMicro ? 'సాధారణ సూక్ష్మ రుణం (బేస్‌లైన్)' : 'సాధారణ టర్మ్ లోన్ (బేస్‌లైన్)',
+      category: 'General Institutional Credit',
+      agency: 'Regional Rural Banks & Commercial Banks',
+      isEligible: true,
+      maxEligibleLoan: isMicro ? 126000 : 4500000,
+      requestedLoanAmount: sanctioned,
+      sanctionedLoanAmount: sanctioned,
+      promoterContribution: promoterContrib,
+      promoterContributionPercent: 10,
+      totalProjectCost: pCostCheck,
+      interestRateAnnual: rate,
+      tenureYears,
+      tenureMonths,
+      moratoriumMonths,
+      monthlyEmi: emiData.monthlyEmi,
+      quarterlyEmi: emiData.quarterlyEmi,
+      totalInterestPaid: emiData.totalInterestPaid,
+      totalRepayment: emiData.totalRepayment,
+      collateralFree: false,
+      guaranteeCoverage: 'Standard Bank Term Loan Assessment (No targeted government subsidy matched)',
+      guaranteeCoverageTe: 'సాధారణ బ్యాంకు టర్మ్ లోన్ (ప్రత్యేక ప్రభుత్వ రాయితీ పథకం వర్తించలేదు)',
+      benefits: [
+        `Standard institutional lending rate of ${rate.toFixed(1)}% p.a. with ${moratoriumMonths}-month moratorium`,
+        'Available for both new and existing business expansion without scheme-specific restrictions',
+      ],
+      benefitsTe: [
+        `వార్షిక వడ్డీ రేటు ${rate.toFixed(1)}% మరియు ${moratoriumMonths} నెలల మారటోరియం సదుపాయం`,
+        'కొత్త మరియు ప్రస్తుత వ్యాపారాల విస్తరణకు అందుబాటులో ఉండే సాధారణ రుణం',
+      ],
+      isTopMatch: true,
+    });
+  }
 
   return results;
 }

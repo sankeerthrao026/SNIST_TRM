@@ -15,6 +15,7 @@ export interface DemoUserProfile {
   gender?: string;
   socialCategory?: string;
   hasUdyamRegistration?: boolean;
+  isNewEnterprise?: boolean;
   yearsInBusiness?: number;
   numberCattle?: number;
   primaryActivity?: string;
@@ -61,6 +62,7 @@ export const PRESET_PROFILES: Record<'dairy' | 'kirana' | 'weaving', { user: Omi
       gender: 'female',
       socialCategory: 'OBC',
       hasUdyamRegistration: false,
+      isNewEnterprise: false,
       yearsInBusiness: 6,
       numberCattle: 18,
       primaryActivity: 'Milk production and cooperative milk supply',
@@ -88,6 +90,7 @@ export const PRESET_PROFILES: Record<'dairy' | 'kirana' | 'weaving', { user: Omi
       onboardingCompleted: true,
       gender: 'male',
       socialCategory: 'General',
+      isNewEnterprise: false,
     },
   },
   weaving: {
@@ -108,6 +111,7 @@ export const PRESET_PROFILES: Record<'dairy' | 'kirana' | 'weaving', { user: Omi
       onboardingCompleted: true,
       gender: 'female',
       socialCategory: 'OBC',
+      isNewEnterprise: false,
     },
   },
 };

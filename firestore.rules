@@ -148,7 +148,7 @@ service cloud.firestore {
     function isValidUserProfile(data) {
       let allowedFields = [
         'name', 'businessName', 'location', 'category', 'marginCapital',
-        'hasActiveLoan', 'simulatingSecondLoan', 'gender', 'socialCategory',
+        'hasActiveLoan', 'simulatingSecondLoan', 'isNewEnterprise', 'gender', 'socialCategory',
         'hasUdyamRegistration', 'onboardingCompleted', 'id', 'email',
         'language', 'inputMode', 'updatedAt', 'createdAt'
       ];
@@ -167,6 +167,7 @@ service cloud.firestore {
              isValidNumber(data.marginCapital, 0, 1000000000) &&
              data.hasActiveLoan is bool &&
              data.simulatingSecondLoan is bool &&
+             (!( 'isNewEnterprise' in data ) || data.isNewEnterprise is bool) &&
              isValidOptionalString(data, 'gender', 0, 30) &&
              isValidOptionalString(data, 'socialCategory', 0, 50) &&
              isValidOptionalString(data, 'id', 0, 128) &&

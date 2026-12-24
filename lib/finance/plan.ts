@@ -90,6 +90,8 @@ export interface UnifiedBusinessPlan {
   totalProjectCost: number;
   promoterMargin: number;
   promoterMarginPercent: number;
+  userAvailableCapital?: number;
+  marginShortfall?: number;
   requestedLoanAmount: number;
   selectedSchemeId: string;
   selectedSchemeName: string;
@@ -411,7 +413,7 @@ export function generateUnifiedBusinessPlan(req: BusinessPlanRequest): UnifiedBu
   const allSchemes = calculateAllEligibleSchemes(eligInput);
 
   let chosenScheme = req.selectedSchemeId
-    ? allSchemes.find((s) => s.schemeId === req.selectedSchemeId)
+    ? allSchemes.find((s) => s.schemeId === req.selectedSchemeId && s.isEligible)
     : null;
 
   if (!chosenScheme) {
@@ -429,6 +431,7 @@ export function generateUnifiedBusinessPlan(req: BusinessPlanRequest): UnifiedBu
   const subsidyAmt = chosenScheme.subsidyAmount;
   const promoterMargin = chosenScheme.promoterContribution;
   const promoterPct = chosenScheme.promoterContributionPercent;
+  const marginShortfall = Math.max(0, promoterMargin - marginCap);
 
   const cfg = getCategoryConfig(req.category);
   const capexAmt = Math.round(projectCost * cfg.capexShare);
@@ -522,6 +525,8 @@ export function generateUnifiedBusinessPlan(req: BusinessPlanRequest): UnifiedBu
     totalProjectCost: projectCost,
     promoterMargin: promoterMargin,
     promoterMarginPercent: promoterPct,
+    userAvailableCapital: marginCap,
+    marginShortfall,
     requestedLoanAmount: sanctionedLoan,
     selectedSchemeId: chosenScheme.schemeId,
     selectedSchemeName: chosenScheme.schemeName,

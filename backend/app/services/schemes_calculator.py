@@ -346,6 +346,8 @@ def calculate_stand_up_india(inp: SchemeEligibilityInput) -> SchemeCalculationRe
     is_woman = inp.gender.lower() in ("female", "woman", "f")
     is_sc_st = inp.socialCategory.upper() in ("SC", "ST")
     is_qualifying_promoter = is_woman or is_sc_st
+    is_new_enterprise = inp.isNewEnterprise is not False
+    is_eligible = is_qualifying_promoter and is_new_enterprise
 
     max_loan = 10000000.0  # ₹1 Crore
     min_loan = 1000000.0   # ₹10 Lakhs
@@ -376,8 +378,16 @@ def calculate_stand_up_india(inp: SchemeEligibilityInput) -> SchemeCalculationRe
     )
 
     ineligibility = None
-    if not is_qualifying_promoter:
+    ineligibility_te = None
+    if not is_qualifying_promoter and not is_new_enterprise:
+        ineligibility = "Stand-Up India is statutorily reserved for Women and SC/ST entrepreneurs setting up new (greenfield) enterprises; existing businesses are not eligible."
+        ineligibility_te = "స్టాండ్-అప్ ఇండియా పథకం కేవలం కొత్తగా వ్యాపారం ప్రారంభించే మహిళలు మరియు SC/ST లకు మాత్రమే వర్తిస్తుంది; ఇప్పటికే నడుస్తున్న వ్యాపారాలకు వర్తించదు."
+    elif not is_new_enterprise:
+        ineligibility = "Stand-Up India is strictly for greenfield (new) enterprises only; existing businesses seeking expansion or working capital are not eligible."
+        ineligibility_te = "స్టాండ్-అప్ ఇండియా కేవలం కొత్త (గ్రీన్‌ఫీల్డ్) వ్యాపారాలకు మాత్రమే; ఇప్పటికే ఉన్న వ్యాపారాల విస్తరణకు వర్తించదు."
+    elif not is_qualifying_promoter:
         ineligibility = "Stand-Up India is statutorily reserved for Women and SC/ST entrepreneurs setting up greenfield enterprises."
+        ineligibility_te = "స్టాండ్-అప్ ఇండియా పథకం మహిళలు మరియు SC/ST పారిశ్రామికవేత్తలకు మాత్రమే ప్రత్యేకించబడింది."
 
     return SchemeCalculationResult(
         schemeId="stand-up-india",
@@ -385,8 +395,9 @@ def calculate_stand_up_india(inp: SchemeEligibilityInput) -> SchemeCalculationRe
         schemeNameTe="స్టాండ్-అప్ ఇండియా పథకం (మహిళలు & SC/ST)",
         category="Greenfield Enterprise (SC/ST & Women)",
         agency="SIDBI & Scheduled Commercial Banks",
-        isEligible=is_qualifying_promoter,
+        isEligible=is_eligible,
         ineligibilityReason=ineligibility,
+        ineligibilityReasonTe=ineligibility_te,
         maxEligibleLoan=max_loan,
         requestedLoanAmount=amount,
         sanctionedLoanAmount=sanctioned,
@@ -487,6 +498,12 @@ def calculate_pmegp(inp: SchemeEligibilityInput) -> SchemeCalculationResult:
 
     special_tag = "Special Category (Women/SC/ST/OBC)" if is_special_category else "General Category"
     loc_tag = "Rural" if is_rural else "Urban"
+    is_new_enterprise = inp.isNewEnterprise is not False
+    pmegp_ineligibility = None
+    pmegp_ineligibility_te = None
+    if not is_new_enterprise:
+        pmegp_ineligibility = "PMEGP primary capital subsidy is strictly for setting up new micro-enterprises (greenfield projects); existing units are not eligible for fresh setup subsidy."
+        pmegp_ineligibility_te = "పీఎంఈజీపీ సబ్సిడీ కేవలం కొత్తగా ప్రారంభించే సూక్ష్మ పరిశ్రమలకు మాత్రమే వర్తిస్తుంది; ఇప్పటికే నడుస్తున్న వ్యాపారాలకు కొత్త యూనిట్ సబ్సిడీ వర్తించదు."
 
     return SchemeCalculationResult(
         schemeId="pmegp",
@@ -494,7 +511,9 @@ def calculate_pmegp(inp: SchemeEligibilityInput) -> SchemeCalculationResult:
         schemeNameTe=f"పీఎంఈజీపీ సబ్సిడీ పథకం ({subsidy_percent:.0f}% సబ్సిడీ)",
         category="Credit-Linked Capital Subsidy",
         agency="KVIC, KVIB & District Industries Centre (DIC)",
-        isEligible=True,
+        isEligible=is_new_enterprise,
+        ineligibilityReason=pmegp_ineligibility,
+        ineligibilityReasonTe=pmegp_ineligibility_te,
         maxEligibleLoan=max_loan,
         requestedLoanAmount=amount,
         sanctionedLoanAmount=sanctioned,
@@ -649,18 +668,21 @@ def calculate_all_eligible_schemes(inp: SchemeEligibilityInput) -> List[SchemeCa
     is_sc_st = inp.socialCategory.upper() in ("SC", "ST")
     is_obc = inp.socialCategory.upper() == "OBC"
     is_artisan = inp.isArtisanTrade if inp.isArtisanTrade is not None else check_is_artisan(inp.category)
+    is_new_enterprise = inp.isNewEnterprise is not False
 
     eval_amount = inp.loanAmount or (inp.projectCost * 0.85 if inp.projectCost else 500000.0)
 
     top_id = "mudra-kishore"
     if is_artisan and eval_amount <= 300000.0:
         top_id = "pm-vishwakarma"
-    elif (is_woman or is_sc_st) and (eval_amount >= 1000000.0 or (inp.projectCost and inp.projectCost >= 1000000.0)):
+    elif is_new_enterprise and (is_woman or is_sc_st) and (eval_amount >= 1000000.0 or (inp.projectCost and inp.projectCost >= 1000000.0)):
         top_id = "stand-up-india"
-    elif (is_woman or is_sc_st or is_obc) and eval_amount > 140000.0 and eval_amount < 1000000.0:
+    elif is_new_enterprise and (is_woman or is_sc_st or is_obc) and eval_amount > 140000.0 and eval_amount < 1000000.0:
         top_id = "pmegp"
     elif is_obc and eval_amount <= 140000.0:
         top_id = "nbcfdc-micro"
+    elif is_obc and eval_amount > 140000.0:
+        top_id = "nbcfdc-term"
     elif eval_amount <= 50000.0:
         top_id = "mudra-shishu"
     elif eval_amount > 500000.0:
@@ -669,18 +691,64 @@ def calculate_all_eligible_schemes(inp: SchemeEligibilityInput) -> List[SchemeCa
         top_id = "mudra-kishore"
 
     for r in results:
-        if r.schemeId == top_id:
+        if r.schemeId == top_id and r.isEligible:
             r.isTopMatch = True
             break
 
-    # If no top match marked yet, pick the first eligible scheme
+    # Sort results: eligible first, top match first, then by lowest interest/highest subsidy
+    results.sort(key=lambda s: (not s.isEligible, not s.isTopMatch, -(s.subsidyPercent or 0), s.interestRateAnnual))
+
+    # If no top match marked yet, pick the best eligible scheme (after sorting)
     if not any(r.isTopMatch for r in results):
         for r in results:
             if r.isEligible:
                 r.isTopMatch = True
                 break
 
-    # Sort results: eligible first, top match first, then by lowest interest/highest subsidy
-    results.sort(key=lambda s: (not s.isEligible, not s.isTopMatch, -(s.subsidyPercent or 0), s.interestRateAnnual))
+    # Defensive fallback if zero targeted schemes are eligible: General Term Loan / Micro Finance baseline
+    if not any(r.isEligible for r in results):
+        is_micro = (inp.projectCost or eval_amount / 0.90) <= 140000.0
+        rate = 6.5 if is_micro else 8.0
+        tenure_yrs = 3.0 if is_micro else 7.0
+        tenure_mos = 36 if is_micro else 84
+        moratorium_mos = 3 if is_micro else 6
+        sanctioned = float(eval_amount)
+        p_cost = float(inp.projectCost) if inp.projectCost and inp.projectCost > 0 else round(sanctioned / 0.90)
+        promoter_c = max(0.0, p_cost - sanctioned)
+        emi_data = calculate_reducing_emi(sanctioned, rate, tenure_mos, moratorium_mos)
+        results.insert(0, SchemeCalculationResult(
+            schemeId="general-micro-finance" if is_micro else "general-term-loan",
+            schemeName="General Micro Finance (Baseline)" if is_micro else "General Term Loan (Baseline)",
+            schemeNameTe="సాధారణ సూక్ష్మ రుణం (బేస్‌లైన్)" if is_micro else "సాధారణ టర్మ్ లోన్ (బేస్‌లైన్)",
+            category="General Institutional Credit",
+            agency="Regional Rural Banks & Commercial Banks",
+            isEligible=True,
+            maxEligibleLoan=126000.0 if is_micro else 4500000.0,
+            requestedLoanAmount=sanctioned,
+            sanctionedLoanAmount=sanctioned,
+            promoterContribution=promoter_c,
+            promoterContributionPercent=10.0,
+            totalProjectCost=p_cost,
+            interestRateAnnual=rate,
+            tenureYears=tenure_yrs,
+            tenureMonths=tenure_mos,
+            moratoriumMonths=moratorium_mos,
+            monthlyEmi=emi_data["monthlyEmi"],
+            quarterlyEmi=emi_data["quarterlyEmi"],
+            totalInterestPaid=emi_data["totalInterestPaid"],
+            totalRepayment=emi_data["totalRepayment"],
+            collateralFree=False,
+            guaranteeCoverage="Standard Bank Term Loan Assessment (No targeted government subsidy matched)",
+            guaranteeCoverageTe="సాధారణ బ్యాంకు టర్మ్ లోన్ (ప్రత్యేక ప్రభుత్వ రాయితీ పథకం వర్తించలేదు)",
+            benefits=[
+                f"Standard institutional lending rate of {rate:.1f}% p.a. with {moratorium_mos}-month moratorium",
+                "Available for both new and existing business expansion without scheme-specific restrictions",
+            ],
+            benefitsTe=[
+                f"వార్షిక వడ్డీ రేటు {rate:.1f}% మరియు {moratorium_mos} నెలల మారటోరియం సదుపాయం",
+                "కొత్త మరియు ప్రస్తుత వ్యాపారాల విస్తరణకు అందుబాటులో ఉండే సాధారణ రుణం",
+            ],
+            isTopMatch=True,
+        ))
 
     return results

@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '@/context/AppContext';
 import { formatINR } from '@/lib/utils/currency';
-import { calculateAllEligibleSchemes, SchemeCalculationResult } from '@/lib/finance/schemes';
+import { SchemeCalculationResult } from '@/lib/finance/schemes';
 import { Button } from '@/components/ui/button';
 import {
   ShieldCheck,
@@ -24,25 +24,20 @@ import {
 } from 'lucide-react';
 
 export function SchemeMatchingScreen({ setActive }: { setActive?: (tab: string) => void }) {
-  const { finance, profile, language, setSelectedSchemeId } = useApp();
+  const {
+    finance,
+    profile,
+    language,
+    setSelectedSchemeId,
+    allSchemes: calculatedSchemes,
+    activeScheme,
+    userAvailableCapital,
+    requiredMargin,
+    marginShortfall,
+  } = useApp();
   const isTe = language === 'te';
 
   const [activeFilter, setActiveFilter] = useState<'all' | 'eligible' | 'collateralFree' | 'subsidized'>('all');
-
-  // Compute all eligible schemes with deterministic calculations
-  const calculatedSchemes: SchemeCalculationResult[] = useMemo(() => {
-    return calculateAllEligibleSchemes({
-      loanAmount: finance.loanAmount || 900000,
-      category: profile.category || 'Dairy Farming',
-      gender: profile.gender || 'female',
-      socialCategory: profile.socialCategory || 'OBC',
-      locationType: 'rural',
-      isNewEnterprise: true,
-      isArtisanTrade: (profile.category || '').toLowerCase().includes('handloom') ||
-                      (profile.category || '').toLowerCase().includes('weaving') ||
-                      (profile.category || '').toLowerCase().includes('pottery'),
-    });
-  }, [finance.loanAmount, profile.category, profile.gender, profile.socialCategory]);
 
   // Filter schemes based on selection
   const filteredSchemes = useMemo(() => {
@@ -85,11 +80,21 @@ export function SchemeMatchingScreen({ setActive }: { setActive?: (tab: string) 
         <div className="rounded-xl bg-muted/40 p-3.5 border flex items-center gap-3 shrink-0">
           <div>
             <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider block">
-              {isTe ? 'ప్రస్తుత పెట్టుబడి బేస్‌లైన్' : 'Active Capital Baseline'}
+              {isTe ? 'ప్రస్తుత క్రియాశీల పథకం' : 'Active Scheme Baseline'}
             </span>
             <p className="text-sm font-bold font-sora text-foreground mt-0.5">
-              {formatINR(finance.loanAmount || 900000)} <span className="text-xs font-normal text-muted-foreground">loan</span>
+              {formatINR(activeScheme.sanctionedLoanAmount)} <span className="text-xs font-normal text-muted-foreground">{isTe ? 'రుణం' : 'loan'}</span>
+              {' • '}
+              <span className="text-xs font-semibold text-primary">{formatINR(requiredMargin)}</span>{' '}
+              <span className="text-xs font-normal text-muted-foreground">{isTe ? 'మార్జిన్' : 'margin'}</span>
             </p>
+            {marginShortfall > 0 && (
+              <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 mt-0.5">
+                {isTe
+                  ? `మార్జిన్ లోటు: ${formatINR(marginShortfall)} (మీ వద్ద ${formatINR(userAvailableCapital)})`
+                  : `Margin shortfall: ${formatINR(marginShortfall)} (Available: ${formatINR(userAvailableCapital)})`}
+              </p>
+            )}
           </div>
           <Button
             size="sm"
@@ -158,7 +163,8 @@ export function SchemeMatchingScreen({ setActive }: { setActive?: (tab: string) 
       {/* 3. Scheme Cards Grid */}
       <div className="grid gap-6 md:grid-cols-2">
         {filteredSchemes.map((scheme, idx) => {
-          const isCurrentlyRouted = scheme.schemeId === finance.scheme.id;
+          const isCurrentlyRouted = scheme.schemeId === activeScheme.schemeId;
+          const schemeShortfall = Math.max(0, scheme.promoterContribution - userAvailableCapital);
 
           return (
             <div
@@ -232,9 +238,9 @@ export function SchemeMatchingScreen({ setActive }: { setActive?: (tab: string) 
                     </strong>
                   </div>
                   <div>
-                    <span className="text-[10px] text-muted-foreground block">{isTe ? 'కాలపరిమితి' : 'Tenure'}</span>
+                    <span className="text-[10px] text-muted-foreground block">{isTe ? `అవసరమైన మార్జిన్ (${scheme.promoterContributionPercent}%)` : `Req. Margin (${scheme.promoterContributionPercent}%)`}</span>
                     <strong className="font-bold font-sora text-foreground mt-0.5 block">
-                      {scheme.tenureYears} {isTe ? 'సంవత్సరాలు' : 'Years'}
+                      {formatINR(scheme.promoterContribution)}
                     </strong>
                   </div>
                   <div>
@@ -244,6 +250,13 @@ export function SchemeMatchingScreen({ setActive }: { setActive?: (tab: string) 
                     </strong>
                   </div>
                 </div>
+                {schemeShortfall > 0 && (
+                  <div className="mt-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+                    {isTe
+                      ? `మార్జిన్ లోటు: ${formatINR(schemeShortfall)} (మీ వద్ద ${formatINR(userAvailableCapital)} ఉంది)`
+                      : `Margin Shortfall: ${formatINR(schemeShortfall)} (Available: ${formatINR(userAvailableCapital)})`}
+                  </div>
+                )}
 
                 {/* Benefits List */}
                 <div className="mt-3.5 space-y-1.5">

@@ -215,3 +215,53 @@ def test_api_schemes_calculate():
     assert data[0]["schemeId"] == "mudra-shishu"
     assert data[0]["isTopMatch"] is True
     assert data[0]["maxEligibleLoan"] == 50000.0
+
+
+def test_existing_enterprise_excludes_standup_and_pmegp():
+    """
+    Existing businesses (isNewEnterprise=False) must NOT be eligible for
+    Stand-Up India (greenfield only) or PMEGP primary setup subsidy.
+    """
+    anita_existing = SchemeEligibilityInput(
+        loanAmount=1350000.0,
+        projectCost=1500000.0,
+        category="Dairy Farming",
+        gender="female",
+        socialCategory="OBC",
+        locationType="rural",
+        isNewEnterprise=False,
+    )
+    standup = calculate_stand_up_india(anita_existing)
+    assert standup.isEligible is False
+    assert standup.ineligibilityReason is not None
+    assert "greenfield" in standup.ineligibilityReason.lower()
+
+    pmegp = calculate_pmegp(anita_existing)
+    assert pmegp.isEligible is False
+    assert pmegp.ineligibilityReason is not None
+    assert "new" in pmegp.ineligibilityReason.lower()
+
+    schemes = calculate_all_eligible_schemes(anita_existing)
+    top_matches = [s for s in schemes if s.isTopMatch]
+    assert len(top_matches) == 1
+    assert top_matches[0].isEligible is True
+    assert top_matches[0].schemeId not in ("stand-up-india", "pmegp")
+    assert top_matches[0].schemeId == "nbcfdc-term"
+
+
+def test_existing_artisan_eligible_for_vishwakarma():
+    """
+    Existing traditional artisans (isNewEnterprise=False) remain eligible for PM Vishwakarma.
+    """
+    weaver_existing = SchemeEligibilityInput(
+        loanAmount=100000.0,
+        category="Handloom / Weaving",
+        gender="female",
+        socialCategory="OBC",
+        locationType="rural",
+        isNewEnterprise=False,
+    )
+    schemes = calculate_all_eligible_schemes(weaver_existing)
+    assert schemes[0].schemeId == "pm-vishwakarma"
+    assert schemes[0].isEligible is True
+    assert schemes[0].isTopMatch is True

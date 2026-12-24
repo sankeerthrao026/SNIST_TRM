@@ -28,6 +28,9 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
   const [gender, setGender] = useState(profile?.gender || 'female');
   const [socialCategory, setSocialCategory] = useState(profile?.socialCategory || 'OBC');
   const [hasUdyamRegistration, setHasUdyamRegistration] = useState(profile?.hasUdyamRegistration || false);
+  const [isNewEnterprise, setIsNewEnterprise] = useState<boolean>(
+    profile?.isNewEnterprise ?? (profile?.yearsInBusiness && profile.yearsInBusiness > 0 ? false : true)
+  );
   const [saveSuccess, setSaveSuccess] = useState(false);
 
   const categories = [
@@ -109,6 +112,7 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
       gender,
       socialCategory,
       hasUdyamRegistration,
+      isNewEnterprise,
       onboardingCompleted: true,
     });
     setSaveSuccess(true);
@@ -145,6 +149,7 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
               setHasActiveLoan(false);
               setGender('female');
               setSocialCategory('OBC');
+              setIsNewEnterprise(false);
             }}
             className="rounded-lg border bg-card px-3 py-2 text-xs font-medium text-foreground transition-all hover:bg-primary hover:text-primary-foreground shadow-xs cursor-pointer active:scale-95"
           >
@@ -168,6 +173,7 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
               setHasActiveLoan(false);
               setGender('male');
               setSocialCategory('OBC');
+              setIsNewEnterprise(false);
             }}
             className="rounded-lg border bg-card px-3 py-2 text-xs font-medium text-foreground transition-all hover:bg-primary hover:text-primary-foreground shadow-xs cursor-pointer active:scale-95"
           >
@@ -191,6 +197,7 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
               setHasActiveLoan(false);
               setGender('female');
               setSocialCategory('General');
+              setIsNewEnterprise(false);
             }}
             className="rounded-lg border bg-card px-3 py-2 text-xs font-medium text-foreground transition-all hover:bg-primary hover:text-primary-foreground shadow-xs cursor-pointer active:scale-95"
           >
@@ -427,6 +434,43 @@ export function BusinessProfileScreen({ onSaved }: { onSaved?: () => void }) {
               <option value="no">{isTe ? 'లేదు' : 'No'}</option>
               <option value="yes">{isTe ? 'ఉంది (Registered)' : 'Yes (Registered)'}</option>
             </select>
+          </div>
+        </div>
+
+        {/* New vs Existing Business Stage */}
+        <div className="pt-2">
+          <label className="text-xs font-medium text-muted-foreground block mb-1.5">
+            {isTe ? 'వ్యాపార దశ (కొత్త / ప్రస్తుత వ్యాపారం)' : 'Business Stage (New vs Existing)'}
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setIsNewEnterprise(true)}
+              className={`rounded-xl border p-3 text-left text-xs transition-all cursor-pointer ${
+                isNewEnterprise
+                  ? 'border-primary bg-primary/10 font-semibold text-primary'
+                  : 'bg-background text-muted-foreground hover:bg-muted/40'
+              }`}
+            >
+              <div>{isTe ? 'కొత్త వ్యాపారం (గ్రీన్‌ఫీల్డ్)' : 'New Business (Greenfield)'}</div>
+              <div className="mt-0.5 text-[11px] font-normal opacity-80">
+                {isTe ? 'మొదటిసారి ప్రారంభిస్తున్న యూనిట్ (PMEGP / Stand-Up India అర్హత)' : 'Brand-new unit setup (eligible for Stand-Up India & PMEGP)'}
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsNewEnterprise(false)}
+              className={`rounded-xl border p-3 text-left text-xs transition-all cursor-pointer ${
+                !isNewEnterprise
+                  ? 'border-primary bg-primary/10 font-semibold text-primary'
+                  : 'bg-background text-muted-foreground hover:bg-muted/40'
+              }`}
+            >
+              <div>{isTe ? 'ప్రస్తుత వ్యాపారం (విస్తరణ)' : 'Existing Business (Expansion / Working Capital)'}</div>
+              <div className="mt-0.5 text-[11px] font-normal opacity-80">
+                {isTe ? 'ఇప్పటికే నడుస్తున్న వ్యాపార విస్తరణ (MUDRA / NBCFDC / విశ్వకర్మ)' : 'Scaling an active business (MUDRA / NBCFDC / PM Vishwakarma)'}
+              </div>
+            </button>
           </div>
         </div>
 

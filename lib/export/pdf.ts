@@ -148,6 +148,29 @@ export function generatePlanPdfDoc(plan: UnifiedBusinessPlan, isTelugu: boolean 
 
   currentY += boxHeight + 6;
 
+  if ((plan.marginShortfall ?? 0) > 0) {
+    const avail = plan.userAvailableCapital ?? Math.max(0, plan.promoterMargin - (plan.marginShortfall ?? 0));
+    const shortfall = plan.marginShortfall ?? 0;
+    doc.setFillColor(254, 243, 199); // Amber 100
+    doc.setDrawColor(245, 158, 11);  // Amber 500
+    doc.roundedRect(margin, currentY, pageWidth - margin * 2, 13, 1.5, 1.5, 'FD');
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(146, 64, 14);
+    doc.text(
+      `MARGIN SHORTFALL NOTICE: ${plan.selectedSchemeName} requires Rs. ${plan.promoterMargin.toLocaleString('en-IN')} (${plan.promoterMarginPercent}%),`,
+      margin + 3,
+      currentY + 5
+    );
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `while available capital is Rs. ${avail.toLocaleString('en-IN')}. Additional promoter margin to arrange: Rs. ${shortfall.toLocaleString('en-IN')}.`,
+      margin + 3,
+      currentY + 10
+    );
+    currentY += 17;
+  }
+
   // Section 4: Capital Deployment Breakdown Table
   doc.setFontSize(9);
   doc.setFont('helvetica', 'bold');

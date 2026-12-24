@@ -6,7 +6,7 @@ import { UnifiedBusinessPlan, generateUnifiedBusinessPlan, BusinessPlanRequest }
 import { exportPlanToPdf } from '@/lib/export/pdf';
 import { formatINR } from '@/lib/utils/currency';
 import { Button } from '@/components/ui/button';
-import { calculateAllEligibleSchemes, SchemeCalculationResult } from '@/lib/finance/schemes';
+import { SchemeCalculationResult } from '@/lib/finance/schemes';
 import {
   FileText,
   Printer,
@@ -33,41 +33,31 @@ import { ScenarioSimulatorCard } from '@/components/simulator/ScenarioSimulatorC
 import { MultiYearProjectionTable } from '@/components/projections/MultiYearProjectionTable';
 
 export function BusinessPlanScreen() {
-  const { profile, finance, language, dictionary, entries, totalIncome, totalExpenses } = useApp();
+  const {
+    profile,
+    finance,
+    language,
+    dictionary,
+    totalIncome,
+    totalExpenses,
+    selectedSchemeId,
+    setSelectedSchemeId,
+    allSchemes: availableSchemes,
+    activeScheme,
+    userAvailableCapital,
+    marginShortfall,
+  } = useApp();
   const t = dictionary.businessPlan;
   const isTe = language === 'te';
 
   const [loading, setLoading] = useState(false);
   const [plan, setPlan] = useState<UnifiedBusinessPlan | null>(null);
-  const [selectedSchemeId, setSelectedSchemeId] = useState<string>('');
   const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>({});
-
-  // Compute all available schemes for selection
-  const availableSchemes: SchemeCalculationResult[] = useMemo(() => {
-    return calculateAllEligibleSchemes({
-      loanAmount: finance.loanAmount || 900000,
-      projectCost: finance.projectCost || 1000000,
-      category: profile.category || 'Dairy Farming',
-      gender: profile.gender || 'female',
-      socialCategory: profile.socialCategory || 'OBC',
-      locationType: 'rural',
-      isNewEnterprise: true,
-    });
-  }, [finance.loanAmount, finance.projectCost, profile.category, profile.gender, profile.socialCategory]);
-
-  const activeScheme = useMemo(() => {
-    if (selectedSchemeId) {
-      const found = availableSchemes.find((s) => s.schemeId === selectedSchemeId);
-      if (found) return found;
-    }
-    const eligible = availableSchemes.filter((s) => s.isEligible);
-    return eligible[0] || availableSchemes[0];
-  }, [availableSchemes, selectedSchemeId]);
 
   // Generate or regenerate plan
   const generatePlan = async (targetSchemeId?: string) => {
     setLoading(true);
-    const schemeToUse = targetSchemeId || selectedSchemeId || activeScheme?.schemeId;
+    const schemeToUse = targetSchemeId || activeScheme?.schemeId || selectedSchemeId || undefined;
 
     // Monthly estimates from logbook if available
     const monthlyRev = totalIncome > 0 ? totalIncome : undefined;
@@ -80,8 +70,8 @@ export function BusinessPlanScreen() {
       category: profile.category,
       gender: profile.gender || 'female',
       socialCategory: profile.socialCategory || 'OBC',
-      isNewEnterprise: true,
-      marginCapital: finance.marginCapital || 100000,
+      isNewEnterprise: profile.isNewEnterprise ?? true,
+      marginCapital: userAvailableCapital || finance.marginCapital || 100000,
       loanAmount: finance.loanAmount || 900000,
       projectCost: finance.projectCost || 1000000,
       selectedSchemeId: schemeToUse,
@@ -101,7 +91,6 @@ export function BusinessPlanScreen() {
       if (res.ok) {
         const data: UnifiedBusinessPlan = await res.json();
         setPlan(data);
-        if (data.selectedSchemeId) setSelectedSchemeId(data.selectedSchemeId);
       } else {
         // Local fallback
         const fallback = generateUnifiedBusinessPlan(payload);
@@ -116,12 +105,19 @@ export function BusinessPlanScreen() {
     }
   };
 
-  // Initial generation on screen mount if not yet generated
+  // Keep plan synchronized whenever active scheme, project cost, or profile changes
   useEffect(() => {
-    if (!plan && !loading) {
-      generatePlan();
-    }
-  }, []);
+    generatePlan(activeScheme?.schemeId);
+  }, [
+    activeScheme?.schemeId,
+    finance.projectCost,
+    finance.loanAmount,
+    userAvailableCapital,
+    profile.isNewEnterprise,
+    profile.gender,
+    profile.socialCategory,
+    profile.category,
+  ]);
 
   const handleSchemeChange = (newSchemeId: string) => {
     setSelectedSchemeId(newSchemeId);
@@ -321,7 +317,7 @@ export function BusinessPlanScreen() {
 
               <div className="rounded-xl border p-3.5 bg-muted/20">
                 <span className="text-[11px] text-muted-foreground block">
-                  {isTe ? `ప్రభుత్వ పథకం రుణం (${100 - plan.promoterMarginPercent}%)` : `Sanctioned Scheme Loan (${100 - plan.promoterMarginPercent}%)`}
+                  {isTe ? `ప్రభుత్వ పథకం రుణం (${Math.round((plan.requestedLoanAmount / Math.max(1, plan.totalProjectCost)) * 100)}%)` : `Sanctioned Scheme Loan (${Math.round((plan.requestedLoanAmount / Math.max(1, plan.totalProjectCost)) * 100)}%)`}
                 </span>
                 <strong className="text-lg font-bold font-sora text-emerald-700 dark:text-emerald-400 mt-0.5 block">
                   {formatINR(plan.requestedLoanAmount)}
@@ -335,6 +331,24 @@ export function BusinessPlanScreen() {
                 </strong>
               </div>
             </div>
+
+            {(plan.marginShortfall ?? marginShortfall) > 0 && (
+              <div className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-950 dark:text-amber-200">
+                <AlertCircle className="size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <strong className="font-semibold">
+                    {isTe
+                      ? `మార్జిన్ లోటు: ${formatINR(plan.marginShortfall ?? marginShortfall)}`
+                      : `Margin Shortfall: ${formatINR(plan.marginShortfall ?? marginShortfall)}`}
+                  </strong>
+                  <p className="mt-0.5 text-[11px] leading-relaxed">
+                    {isTe
+                      ? `${plan.selectedSchemeNameTe} కోసం ${formatINR(plan.promoterMargin)} (${plan.promoterMarginPercent}%) స్వంత పెట్టుబడి అవసరం కాగా, మీ వద్ద ${formatINR(plan.userAvailableCapital ?? userAvailableCapital)} ఉంది. అదనంగా ${formatINR(plan.marginShortfall ?? marginShortfall)} సమకూర్చుకోవాలి.`
+                      : `${plan.selectedSchemeName} requires ${formatINR(plan.promoterMargin)} (${plan.promoterMarginPercent}% promoter margin), while your available capital is ${formatINR(plan.userAvailableCapital ?? userAvailableCapital)}. Additional margin to arrange: ${formatINR(plan.marginShortfall ?? marginShortfall)}.`}
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Subsidies and Repayment Row */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3">

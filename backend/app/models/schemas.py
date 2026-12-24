@@ -24,6 +24,7 @@ class UserProfile(BaseModel):
     monthlyAverageExpenses: Optional[str] = "₹12,000–₹15,000"
     loanRequirement: Optional[float] = 150000.0
     loanPurpose: Optional[str] = "Purchase additional cattle and improve dairy infrastructure"
+    isNewEnterprise: Optional[bool] = False
 
 class ProfileUpdate(BaseModel):
     name: Optional[str] = None
@@ -45,6 +46,7 @@ class ProfileUpdate(BaseModel):
     monthlyAverageExpenses: Optional[str] = None
     loanRequirement: Optional[float] = None
     loanPurpose: Optional[str] = None
+    isNewEnterprise: Optional[bool] = None
 
 # ----------------- Deterministic Finance Engine -----------------
 class SchemeDetails(BaseModel):
@@ -117,6 +119,7 @@ class SchemeCalculationResult(BaseModel):
     agency: str
     isEligible: bool
     ineligibilityReason: Optional[str] = None
+    ineligibilityReasonTe: Optional[str] = None
     maxEligibleLoan: float
     requestedLoanAmount: float
     sanctionedLoanAmount: float
@@ -400,6 +403,8 @@ class BusinessPlanResponse(BaseModel):
     totalProjectCost: float
     promoterMargin: float
     promoterMarginPercent: float
+    userAvailableCapital: Optional[float] = None
+    marginShortfall: Optional[float] = 0.0
     requestedLoanAmount: float
     selectedSchemeId: str
     selectedSchemeName: str

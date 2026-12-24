@@ -54,6 +54,10 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
   const {
     profile,
     finance,
+    activeScheme,
+    userAvailableCapital,
+    requiredMargin,
+    marginShortfall,
     healthScore,
     detectedRisks,
     entries,
@@ -214,11 +218,18 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-white/5 backdrop-blur-md p-4 rounded-2xl border border-white/10 shrink-0">
             <div className="space-y-0.5">
               <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                {isTe ? 'ఈక్విటీ మూలధనం' : 'Equity Margin'}
+                {isTe ? `అవసరమైన మార్జిన్ (${finance.marginPercentage}%)` : `Required Margin (${finance.marginPercentage}%)`}
               </p>
               <p className="text-sm font-bold font-sora text-white">
-                {formatINR(profile.marginCapital)}
+                {formatINR(requiredMargin)}
               </p>
+              {marginShortfall > 0 && (
+                <p className="text-[10px] font-semibold text-amber-300">
+                  {isTe
+                    ? `లోటు: ${formatINR(marginShortfall)} (మీ వద్ద ${formatINR(userAvailableCapital)})`
+                    : `Shortfall: ${formatINR(marginShortfall)} (Have ${formatINR(userAvailableCapital)})`}
+                </p>
+              )}
             </div>
             <div className="space-y-0.5">
               <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
@@ -226,6 +237,9 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
               </p>
               <p className="text-sm font-bold font-sora text-emerald-300">
                 {formatINR(finance.loanAmount)}
+              </p>
+              <p className="text-[10px] text-slate-300 truncate max-w-40">
+                {isTe ? activeScheme.schemeNameTe : activeScheme.schemeName}
               </p>
             </div>
             <div className="space-y-0.5 col-span-2 sm:col-span-1">
@@ -477,7 +491,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
               {isTe ? 'రుణ అవసరం' : 'LOAN REQUIREMENT'}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
-              90% Credit
+              {finance.loanPercentage}% {isTe ? 'రుణం' : 'Credit'}
             </span>
           </div>
           <div className="mt-3">
@@ -487,6 +501,13 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
             <p className="mt-1 text-[11px] text-muted-foreground truncate">
               {isTe ? finance.scheme.nameTe : finance.scheme.name}
             </p>
+            {marginShortfall > 0 && (
+              <p className="mt-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                {isTe
+                  ? `మార్జిన్ లోటు: ${formatINR(marginShortfall)}`
+                  : `Margin shortfall: ${formatINR(marginShortfall)}`}
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -733,16 +754,27 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
                 </span>
               </div>
 
-              <div className="mt-3 grid grid-cols-2 gap-2 text-xs border-t border-emerald-500/15 pt-2.5">
+              <div className="mt-3 grid grid-cols-3 gap-2 text-xs border-t border-emerald-500/15 pt-2.5">
                 <div>
-                  <span className="text-[10px] text-muted-foreground uppercase">{isTe ? 'ప్రాజెక్ట్ పరిమితి' : 'Max Project Cost'}</span>
-                  <p className="font-bold text-foreground">{formatINR(finance.scheme.maxProjectCost)}</p>
+                  <span className="text-[10px] text-muted-foreground uppercase">{isTe ? 'రుణ మొత్తం' : 'Sanctioned Loan'}</span>
+                  <p className="font-bold text-foreground">{formatINR(finance.loanAmount)}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] text-muted-foreground uppercase">{isTe ? `అవసరమైన మార్జిన్ (${finance.marginPercentage}%)` : `Req. Margin (${finance.marginPercentage}%)`}</span>
+                  <p className="font-bold text-foreground">{formatINR(requiredMargin)}</p>
                 </div>
                 <div>
                   <span className="text-[10px] text-muted-foreground uppercase">{isTe ? 'మారటోరియం' : 'Moratorium'}</span>
                   <p className="font-bold text-foreground">{finance.scheme.moratoriumMonths} {isTe ? 'నెలలు' : 'months'}</p>
                 </div>
               </div>
+              {marginShortfall > 0 && (
+                <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 font-medium">
+                  {isTe
+                    ? `మార్జిన్ లోటు: ${formatINR(marginShortfall)} (${activeScheme.schemeNameTe} కోసం ${formatINR(requiredMargin)} అవసరం, మీ వద్ద ${formatINR(userAvailableCapital)} ఉంది)`
+                    : `Margin Shortfall: ${formatINR(marginShortfall)} (${activeScheme.schemeName} requires ${formatINR(requiredMargin)}, available capital ${formatINR(userAvailableCapital)})`}
+                </div>
+              )}
             </div>
           </div>
 

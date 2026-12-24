@@ -30,6 +30,8 @@ export interface UserFinancialInput {
     simulatingSecondLoan?: boolean;
     gender?: string;
     socialCategory?: string;
+    isNewEnterprise?: boolean;
+    yearsInBusiness?: number;
   };
   loanState?: {
     marginCapital?: number;
@@ -276,6 +278,9 @@ export function buildNormalizedFinancialContext(input: UserFinancialInput): Norm
   const socialCategory = p.socialCategory || 'OBC';
   const hasActiveLoan = Boolean(p.hasActiveLoan);
   const simulatingSecondLoan = Boolean(p.simulatingSecondLoan);
+  const isNewEnterprise = p.isNewEnterprise !== undefined
+    ? Boolean(p.isNewEnterprise)
+    : !(p.yearsInBusiness && Number(p.yearsInBusiness) > 0);
 
   const sector = resolveSector(businessType);
 
@@ -425,7 +430,7 @@ export function buildNormalizedFinancialContext(input: UserFinancialInput): Norm
     gender,
     socialCategory,
     locationType: 'rural',
-    isNewEnterprise: true,
+    isNewEnterprise,
   });
 
   return {

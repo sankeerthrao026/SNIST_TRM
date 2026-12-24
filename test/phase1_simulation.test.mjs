@@ -300,31 +300,57 @@ runTest('RISK_02: Active loan + new loan simulation correctly flags dual debt in
 // ---------------- 6. SINGLE SOURCE OF TRUTH INTEGRATION TESTS ----------------
 console.log('\n--- 6. Single Source of Truth & Business Plan Integration ---');
 
-runTest('SSOT_01: Business Plan, Multi-Year, and Feasibility share identical capital figures', () => {
+runTest('SSOT_01: Business Plan, Multi-Year, and Feasibility share identical capital figures (existing vs new enterprise)', () => {
   const marginCap = 120000;
   const projectCost = 1200000;
-  const loanAmt = 1080000;
 
-  const plan = generateUnifiedBusinessPlan({
+  // Case 1: Existing OBC woman Dairy -> NBCFDC Term Loan (10% margin = 120000, loan = 1080000, shortfall = 0)
+  const existingPlan = generateUnifiedBusinessPlan({
     entrepreneurName: 'Anita Sharma',
     businessName: 'Sharma Dairy Farm',
     location: 'Nizamabad, Telangana',
     category: 'Dairy Farming',
+    gender: 'female',
+    socialCategory: 'OBC',
+    isNewEnterprise: false,
     marginCapital: marginCap,
     projectCost: projectCost,
-    loanAmount: loanAmt,
+    loanAmount: 1080000,
   });
 
-  // Verify Single Source of Truth
-  assert.equal(plan.totalProjectCost, projectCost);
-  assert.equal(plan.promoterMargin, marginCap);
-  assert.equal(plan.requestedLoanAmount, loanAmt);
+  assert.equal(existingPlan.selectedSchemeId, 'nbcfdc-term');
+  assert.equal(existingPlan.totalProjectCost, projectCost);
+  assert.equal(existingPlan.promoterMargin, 120000);
+  assert.equal(existingPlan.requestedLoanAmount, 1080000);
+  assert.equal(existingPlan.marginShortfall, 0);
+  assert.equal(existingPlan.multiYearProjections.assumptions.projectCost, projectCost);
+  assert.equal(existingPlan.multiYearProjections.assumptions.marginCapital, 120000);
+  assert.equal(existingPlan.scenarioAnalysis.base.projectCost, projectCost);
+  assert.equal(existingPlan.scenarioAnalysis.base.marginCapital, 120000);
 
-  // Attached sub-models must match exactly
-  assert.equal(plan.multiYearProjections.assumptions.projectCost, projectCost);
-  assert.equal(plan.multiYearProjections.assumptions.marginCapital, marginCap);
-  assert.equal(plan.scenarioAnalysis.base.projectCost, projectCost);
-  assert.equal(plan.scenarioAnalysis.base.marginCapital, marginCap);
+  // Case 2: New woman Dairy -> Stand-Up India (15% margin = 180000, loan = 1020000, shortfall = 60000)
+  const newPlan = generateUnifiedBusinessPlan({
+    entrepreneurName: 'Anita Sharma',
+    businessName: 'Sharma Dairy Farm',
+    location: 'Nizamabad, Telangana',
+    category: 'Dairy Farming',
+    gender: 'female',
+    socialCategory: 'OBC',
+    isNewEnterprise: true,
+    marginCapital: marginCap,
+    projectCost: projectCost,
+    loanAmount: 1080000,
+  });
+
+  assert.equal(newPlan.selectedSchemeId, 'stand-up-india');
+  assert.equal(newPlan.totalProjectCost, projectCost);
+  assert.equal(newPlan.promoterMargin, 180000);
+  assert.equal(newPlan.requestedLoanAmount, 1020000);
+  assert.equal(newPlan.marginShortfall, 60000);
+  assert.equal(newPlan.multiYearProjections.assumptions.projectCost, projectCost);
+  assert.equal(newPlan.multiYearProjections.assumptions.marginCapital, 180000);
+  assert.equal(newPlan.scenarioAnalysis.base.projectCost, projectCost);
+  assert.equal(newPlan.scenarioAnalysis.base.marginCapital, 180000);
 });
 
 console.log('\n======================================================');

@@ -143,6 +143,7 @@ export interface FinanceAdviceRequest {
     simulatingSecondLoan?: boolean;
     gender?: string;
     socialCategory?: string;
+    isNewEnterprise?: boolean;
   };
   logbookEntries?: any[];
   khataEntries?: any[];

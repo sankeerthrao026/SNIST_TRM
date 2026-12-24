@@ -1,5 +1,7 @@
+import type { SchemeCalculationResult } from './schemes';
+
 export interface SchemeConfig {
-  id: 'micro-finance' | 'term-loan';
+  id: string;
   name: string;
   nameTe: string;
   agency: string;
@@ -58,6 +60,133 @@ export interface FinanceAnalysisResult {
   amortizationSchedule: AmortizationQuarter[];
 }
 
+function buildQuarterlyAmortizationSchedule(
+  loanAmount: number,
+  interestRateAnnual: number,
+  tenureYears: number,
+  moratoriumMonths: number
+) {
+  const annualRate = interestRateAnnual / 100;
+  const quarterlyRate = annualRate / 4;
+  const totalQuarters = Math.max(1, Math.round(tenureYears * 4));
+  const moratoriumQuarters = Math.min(totalQuarters - 1, Math.round(moratoriumMonths / 3));
+  const repaymentQuarters = Math.max(1, totalQuarters - moratoriumQuarters);
+
+  const p = Math.max(0, loanAmount);
+  const r = quarterlyRate;
+  const n = repaymentQuarters;
+
+  let quarterlyEmi = 0;
+  if (p > 0) {
+    if (r > 0 && n > 0) {
+      const compoundFactor = Math.pow(1 + r, n);
+      quarterlyEmi = Math.round((p * r * compoundFactor) / (compoundFactor - 1));
+    } else {
+      quarterlyEmi = Math.round(p / n);
+    }
+  }
+
+  const schedule: AmortizationQuarter[] = [];
+  let currentBalance = p;
+  let totalInterest = 0;
+  let totalPaid = 0;
+
+  for (let q = 1; q <= totalQuarters; q++) {
+    const isMoratorium = q <= moratoriumQuarters;
+    const startPrincipal = currentBalance;
+    const interest = Math.round(startPrincipal * r);
+    totalInterest += interest;
+
+    if (isMoratorium) {
+      const payment = interest;
+      totalPaid += payment;
+      schedule.push({
+        quarter: q,
+        isMoratorium: true,
+        startingPrincipal: startPrincipal,
+        principalPaid: 0,
+        interestPaid: interest,
+        totalPayment: payment,
+        remainingBalance: currentBalance,
+      });
+    } else {
+      const isLastQuarter = q === totalQuarters;
+      let principalPaid = isLastQuarter ? currentBalance : Math.round(quarterlyEmi - interest);
+      if (principalPaid > currentBalance) {
+        principalPaid = currentBalance;
+      }
+      const totalPayment = isLastQuarter ? principalPaid + interest : quarterlyEmi;
+      currentBalance = Math.max(0, currentBalance - principalPaid);
+      totalPaid += totalPayment;
+
+      schedule.push({
+        quarter: q,
+        isMoratorium: false,
+        startingPrincipal: startPrincipal,
+        principalPaid,
+        interestPaid: interest,
+        totalPayment,
+        remainingBalance: currentBalance,
+      });
+    }
+  }
+
+  return {
+    quarterlyEmi,
+    totalQuarters,
+    moratoriumQuarters,
+    repaymentQuarters,
+    totalInterestPaid: totalInterest,
+    totalRepayment: totalPaid,
+    amortizationSchedule: schedule,
+  };
+}
+
+/**
+ * Build a unified FinanceAnalysisResult directly from an active SchemeCalculationResult.
+ * Ensures Dashboard, Finance Advisor, Scheme Matching, Business Plan, and PDF share
+ * identical project cost, promoter margin, loan amount, scheme terms, and EMI.
+ */
+export function buildFinanceAnalysisFromScheme(s: SchemeCalculationResult): FinanceAnalysisResult {
+  const projectCost = Math.max(1, s.totalProjectCost);
+  const marginCapital = s.promoterContribution;
+  const loanAmount = s.sanctionedLoanAmount;
+  const marginPercentage = s.promoterContributionPercent;
+  const loanPercentage = Math.max(0, Math.round((loanAmount / projectCost) * 100));
+
+  const scheduleData = buildQuarterlyAmortizationSchedule(
+    loanAmount,
+    s.interestRateAnnual,
+    s.tenureYears,
+    s.moratoriumMonths
+  );
+
+  return {
+    marginCapital,
+    projectCost,
+    loanAmount,
+    marginPercentage,
+    loanPercentage,
+    scheme: {
+      id: s.schemeId,
+      name: s.schemeName,
+      nameTe: s.schemeNameTe,
+      agency: s.agency,
+      interestRateAnnual: s.interestRateAnnual,
+      tenureYears: s.tenureYears,
+      moratoriumMonths: s.moratoriumMonths,
+      maxProjectCost: s.maxEligibleLoan,
+    },
+    quarterlyEmi: s.quarterlyEmi > 0 ? s.quarterlyEmi : scheduleData.quarterlyEmi,
+    totalQuarters: scheduleData.totalQuarters,
+    moratoriumQuarters: scheduleData.moratoriumQuarters,
+    repaymentQuarters: scheduleData.repaymentQuarters,
+    totalInterestPaid: scheduleData.totalInterestPaid,
+    totalRepayment: scheduleData.totalRepayment,
+    amortizationSchedule: scheduleData.amortizationSchedule,
+  };
+}
+
 /**
  * Deterministic Financial Calculations for RuralCred Advisor.
  * Project Cost = Margin Capital / 0.10
@@ -77,80 +206,12 @@ export function calculateFinancePlan(marginCapital: number): FinanceAnalysisResu
   const scheme: SchemeConfig =
     projectCost <= 140000 ? SCHEMES['micro-finance'] : SCHEMES['term-loan'];
 
-  const annualRate = scheme.interestRateAnnual / 100;
-  const quarterlyRate = annualRate / 4;
-  const totalQuarters = scheme.tenureYears * 4;
-  const moratoriumQuarters = Math.round(scheme.moratoriumMonths / 3);
-  const repaymentQuarters = totalQuarters - moratoriumQuarters;
-
-  // Standard Quarterly Reducing Balance Amortization Formula
-  // EMI = P * r * (1 + r)^n / ((1 + r)^n - 1)
-  const p = loanAmount;
-  const r = quarterlyRate;
-  const n = repaymentQuarters;
-
-  let quarterlyEmi = 0;
-  if (r > 0 && n > 0) {
-    const compoundFactor = Math.pow(1 + r, n);
-    quarterlyEmi = Math.round((p * r * compoundFactor) / (compoundFactor - 1));
-  } else {
-    quarterlyEmi = Math.round(p / n);
-  }
-
-  // Generate Quarter-by-Quarter Schedule
-  const schedule: AmortizationQuarter[] = [];
-  let currentBalance = loanAmount;
-  let totalInterest = 0;
-  let totalPaid = 0;
-
-  for (let q = 1; q <= totalQuarters; q++) {
-    const isMoratorium = q <= moratoriumQuarters;
-    const startPrincipal = currentBalance;
-    const interest = Math.round(startPrincipal * r);
-    totalInterest += interest;
-
-    if (isMoratorium) {
-      // During moratorium: Interest only (grace period for principal repayment)
-      const payment = interest;
-      totalPaid += payment;
-      schedule.push({
-        quarter: q,
-        isMoratorium: true,
-        startingPrincipal: startPrincipal,
-        principalPaid: 0,
-        interestPaid: interest,
-        totalPayment: payment,
-        remainingBalance: currentBalance,
-      });
-    } else {
-      // Repayment quarter
-      const isLastQuarter = q === totalQuarters;
-      let principalPaid = isLastQuarter
-        ? currentBalance
-        : Math.round(quarterlyEmi - interest);
-
-      if (principalPaid > currentBalance) {
-        principalPaid = currentBalance;
-      }
-
-      const totalPayment = isLastQuarter
-        ? principalPaid + interest
-        : quarterlyEmi;
-
-      currentBalance = Math.max(0, currentBalance - principalPaid);
-      totalPaid += totalPayment;
-
-      schedule.push({
-        quarter: q,
-        isMoratorium: false,
-        startingPrincipal: startPrincipal,
-        principalPaid: principalPaid,
-        interestPaid: interest,
-        totalPayment: totalPayment,
-        remainingBalance: currentBalance,
-      });
-    }
-  }
+  const scheduleData = buildQuarterlyAmortizationSchedule(
+    loanAmount,
+    scheme.interestRateAnnual,
+    scheme.tenureYears,
+    scheme.moratoriumMonths
+  );
 
   return {
     marginCapital: cleanMargin,
@@ -159,13 +220,7 @@ export function calculateFinancePlan(marginCapital: number): FinanceAnalysisResu
     marginPercentage: 10,
     loanPercentage: 90,
     scheme,
-    quarterlyEmi,
-    totalQuarters,
-    moratoriumQuarters,
-    repaymentQuarters,
-    totalInterestPaid: totalInterest,
-    totalRepayment: totalPaid,
-    amortizationSchedule: schedule,
+    ...scheduleData,
   };
 }
 

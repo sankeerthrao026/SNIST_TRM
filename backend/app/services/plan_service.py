@@ -449,11 +449,11 @@ def generate_unified_business_plan(req: BusinessPlanRequest) -> BusinessPlanResp
     )
     all_schemes = calculate_all_eligible_schemes(elig_input)
 
-    # Pick user's selected scheme or top eligible scheme
+    # Pick user's selected scheme (if eligible) or top eligible scheme
     chosen_scheme: Optional[SchemeCalculationResult] = None
     if req.selectedSchemeId:
         for s in all_schemes:
-            if s.schemeId == req.selectedSchemeId:
+            if s.schemeId == req.selectedSchemeId and s.isEligible:
                 chosen_scheme = s
                 break
     if not chosen_scheme:
@@ -471,6 +471,7 @@ def generate_unified_business_plan(req: BusinessPlanRequest) -> BusinessPlanResp
     subsidy_amt = chosen_scheme.subsidyAmount
     promoter_margin = chosen_scheme.promoterContribution if chosen_scheme.promoterContribution > 0 else margin_cap
     promoter_pct = chosen_scheme.promoterContributionPercent if chosen_scheme.promoterContributionPercent > 0 else round((promoter_margin / max(1.0, project_cost)) * 100, 1)
+    margin_shortfall = max(0.0, promoter_margin - margin_cap)
 
     # 3. Capital Deployment Allocations (Capex vs Opex)
     cfg = get_category_config(req.category)
@@ -590,6 +591,8 @@ def generate_unified_business_plan(req: BusinessPlanRequest) -> BusinessPlanResp
         totalProjectCost=project_cost,
         promoterMargin=promoter_margin,
         promoterMarginPercent=promoter_pct,
+        userAvailableCapital=margin_cap,
+        marginShortfall=margin_shortfall,
         requestedLoanAmount=sanctioned_loan,
         selectedSchemeId=chosen_scheme.schemeId,
         selectedSchemeName=chosen_scheme.schemeName,
