@@ -11,7 +11,6 @@ import {
   Eye,
   EyeOff,
   Sparkles,
-  ShieldCheck,
   Languages,
   UserCheck,
   Store,
@@ -471,13 +470,6 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated?: () => void }
                 <p className="text-[9px] text-muted-foreground pointer-events-none">{isTe ? 'చేనేత (₹30వే)' : 'Weaver (₹30k)'}</p>
               </button>
             </div>
-          </div>
-
-          <div className="mt-4 pt-3 border-t text-center flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
-            <ShieldCheck className="size-3.5 text-emerald-600 pointer-events-none" />
-            <span className="pointer-events-none">
-              {isConfigured ? (isTe ? 'సురక్షితమైన సుపాబేస్ లాగిన్' : 'Secured by Supabase Auth') : (isTe ? 'లోకల్ డెమో లాగిన్ సిద్ధం' : 'Local Demo Auth Ready')}
-            </span>
           </div>
         </div>
       </div>

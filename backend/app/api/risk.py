@@ -19,4 +19,5 @@ def analyze_risk(req: RiskAnalysisRequest):
         total_expenses=req.totalExpenses,
         net_cash_flow=req.netCashFlow,
         previous_net_cash_flow=req.previousNetCashFlow,
+        current_period_net_cash_flow=req.currentPeriodNetCashFlow,
     )

@@ -35,13 +35,15 @@ class DashboardService:
         )
 
         # 5. Deterministic risk detection
+        current_period_net, previous_period_net = logbook_service.calculate_period_net_cash_flows(entries)
         risks_res = evaluate_financial_risks(
             has_active_loan=profile.hasActiveLoan,
             simulating_second_loan=profile.simulatingSecondLoan,
             total_income=total_income,
             total_expenses=total_expenses,
             net_cash_flow=net_cash_flow,
-            previous_net_cash_flow=35000.0,
+            previous_net_cash_flow=previous_period_net,
+            current_period_net_cash_flow=current_period_net,
         )
 
         # 6. Dynamic cash-flow trend derived from logbook

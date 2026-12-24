@@ -81,6 +81,8 @@ def get_health_score(
     totalIncome: Optional[float] = None,
     totalExpenses: Optional[float] = None,
     entryCount: Optional[int] = None,
+    daysLoggedCount: Optional[int] = None,
+    availableCash: Optional[float] = None,
     hasDownwardTrend: Optional[bool] = None,
     auth: AuthContext = Depends(get_auth_context)
 ):
@@ -89,19 +91,29 @@ def get_health_score(
         exp = float(totalExpenses)
         count = int(entryCount) if entryCount is not None else 6
         downward = bool(hasDownwardTrend) if hasDownwardTrend is not None else (inc - exp < 15000 and inc > 0)
-    else:
-        entries = logbook_service.get_entries(auth.user_id)
-        aggs = logbook_service.calculate_aggregates(entries)
-        inc = aggs["totalIncome"]
-        exp = aggs["totalExpenses"]
-        count = len(entries)
-        downward = aggs["netCashFlow"] < 15000 and aggs["totalIncome"] > 0
+        return calculate_financial_health(
+            total_income=inc,
+            total_expenses=exp,
+            entry_count=count,
+            has_downward_trend=downward,
+            days_logged_count=daysLoggedCount,
+            available_cash_override=availableCash,
+        )
+
+    entries = logbook_service.get_entries(auth.user_id)
+    aggs = logbook_service.calculate_aggregates(entries)
+    inc = aggs["totalIncome"]
+    exp = aggs["totalExpenses"]
+    count = len(entries)
+    downward = aggs["netCashFlow"] < 15000 and aggs["totalIncome"] > 0
 
     return calculate_financial_health(
         total_income=inc,
         total_expenses=exp,
         entry_count=count,
         has_downward_trend=downward,
+        entries=entries,
+        available_cash_override=availableCash,
     )
 
 @router.post("/advisor-chat", response_model=FinanceAdviceResponse)

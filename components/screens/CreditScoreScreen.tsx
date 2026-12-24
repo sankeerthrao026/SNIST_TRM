@@ -39,7 +39,7 @@ export function CreditScoreScreen({ setActive }: { setActive?: (value: string) =
 
   // Authoritative deterministic 30/40/30 alternative credit readiness from AppContext
   const creditResult: CreditReadinessResult = creditReadiness;
-  const { overallScore, cibilEquivalent, grade, gradeTe, summary, summaryTe, components, suggestions } = creditResult;
+  const { overallScore, grade, gradeTe, summary, summaryTe, components, suggestions } = creditResult;
 
   // Handle PDF Certificate download
   const handleDownloadCertificate = () => {
@@ -77,8 +77,8 @@ export function CreditScoreScreen({ setActive }: { setActive?: (value: string) =
           </h2>
           <p className="mt-1 text-xs text-muted-foreground max-w-xl">
             {isTe
-              ? 'సిబిల్ హిస్టరీ లేని గ్రామీణ వ్యవస్థాపకుల కోసం మీ రోజువారీ లాగ్‌బుక్ రికార్డులు మరియు నికర లాభాల ఆధారంగా రూపొందించిన స్కోరు.'
-              : 'Empowers rural entrepreneurs without traditional CIBIL histories by transforming cash-flow consistency and operating margins into verifiable creditworthiness.'}
+              ? 'క్రెడిట్ హిస్టరీ లేని గ్రామీణ వ్యవస్థాపకుల కోసం మీ రోజువారీ లాగ్‌బుక్ రికార్డులు మరియు నికర లాభాల ఆధారంగా రూపొందించిన స్కోరు.'
+              : 'Empowers rural entrepreneurs without traditional credit histories by transforming cash-flow consistency and operating margins into verifiable creditworthiness.'}
           </p>
         </div>
 
@@ -113,9 +113,6 @@ export function CreditScoreScreen({ setActive }: { setActive?: (value: string) =
             <div className="mt-4 flex flex-col items-center gap-1">
               <span className="text-xs font-semibold px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-400 border border-emerald-500/30">
                 {isTe ? gradeTe : grade}
-              </span>
-              <span className="text-[11px] text-muted-foreground">
-                CIBIL Equivalent: <strong className="text-foreground font-sora">~{cibilEquivalent} / 900</strong>
               </span>
             </div>
           </div>

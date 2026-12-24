@@ -8,6 +8,7 @@ def evaluate_financial_risks(
     total_expenses: float = 0.0,
     net_cash_flow: float = 0.0,
     previous_net_cash_flow: Optional[float] = None,
+    current_period_net_cash_flow: Optional[float] = None,
 ) -> RiskAnalysisResponse:
     """
     Deterministic Risk Engine: Evaluates invariant financial rules.
@@ -20,6 +21,9 @@ def evaluate_financial_risks(
         total_income = float(getattr(req, "totalIncome", 0.0))
         total_expenses = float(getattr(req, "totalExpenses", 0.0))
         net_cash_flow = float(getattr(req, "netCashFlow", 0.0))
+        current_period_net_cash_flow = getattr(req, "currentPeriodNetCashFlow", None)
+        if current_period_net_cash_flow is not None:
+            current_period_net_cash_flow = float(current_period_net_cash_flow)
         previous_net_cash_flow = getattr(req, "previousNetCashFlow", None)
         if previous_net_cash_flow is not None:
             previous_net_cash_flow = float(previous_net_cash_flow)
@@ -67,9 +71,10 @@ def evaluate_financial_risks(
         )
 
     # Rule 3: Downward Net Cash Flow Trend
+    current_net = current_period_net_cash_flow if current_period_net_cash_flow is not None else net_cash_flow
     if previous_net_cash_flow is not None and previous_net_cash_flow > 0:
-        if net_cash_flow < (previous_net_cash_flow * 0.70):
-            drop_pct = round(((previous_net_cash_flow - net_cash_flow) / previous_net_cash_flow) * 100)
+        if current_net < (previous_net_cash_flow * 0.70):
+            drop_pct = round(((previous_net_cash_flow - current_net) / previous_net_cash_flow) * 100)
             detected_risks.append(
                 DetectedRisk(
                     ruleCode="RULE_3",
@@ -77,11 +82,11 @@ def evaluate_financial_risks(
                     severity="warning",
                     title="Downward Cash Flow Trend",
                     titleTe="నగదు ప్రవాహం క్షీణత (Rule 3)",
-                    reason=f"Net monthly cash flow dropped by {drop_pct}% compared to prior interval (from ₹{previous_net_cash_flow:,.0f} to ₹{net_cash_flow:,.0f}).",
+                    reason=f"Net monthly cash flow dropped by {drop_pct}% compared to prior interval (from ₹{previous_net_cash_flow:,.0f} to ₹{current_net:,.0f}).",
                     reasonTe=f"గత నెలతో పోలిస్తే నికర నగదు ప్రవాహం {drop_pct}% తగ్గింది.",
                     metrics={
                         "previousNet": previous_net_cash_flow,
-                        "currentNet": net_cash_flow,
+                        "currentNet": current_net,
                         "dropPercentage": drop_pct,
                     },
                 )

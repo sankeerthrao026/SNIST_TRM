@@ -15,6 +15,19 @@ import { LogbookEntry } from '@/lib/firebase/logbook';
 import { formatDisplayDateToIso } from '@/lib/utils/date';
 
 export type AnalyticsPeriod = 'weekly' | 'monthly' | 'quarterly' | 'yearly';
+export type OverviewTimeframe = '7d' | '30d' | '3m';
+
+export interface OverviewTimeframeSummary {
+  timeframe: OverviewTimeframe;
+  entries: LogbookEntry[];
+  totalIncome: number;
+  totalExpenses: number;
+  netCashFlow: number;
+  incomeCount: number;
+  expenseCount: number;
+  transactionCount: number;
+  marginPct: number;
+}
 
 /**
  * Runway Thresholds (in days):
@@ -597,5 +610,48 @@ export function calculateFullDashboardMetrics(
     operatingMargin,
     expenseRatio,
     timeSeriesData,
+  };
+}
+
+/**
+ * Computes timeframe-scoped cash flow totals for the Overview dashboard (`7d`, `30d`, `3m`).
+ * The `30d` window (`[nowMs - 30d, nowMs + 1d]`) matches `computePeriodCashFlows` in `lib/risk/engine.ts`
+ * so 30-day dashboard cards never double-count prior 30-day periods.
+ */
+export function computeOverviewTimeframeSummary(
+  entries: LogbookEntry[],
+  timeframe: OverviewTimeframe,
+  nowMs: number = Date.now()
+): OverviewTimeframeSummary {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const upperBoundMs = nowMs + DAY_MS;
+
+  let startMs: number;
+  if (timeframe === '7d') {
+    startMs = nowMs - 7 * DAY_MS;
+  } else if (timeframe === '30d') {
+    startMs = nowMs - 30 * DAY_MS;
+  } else {
+    const nowDate = new Date(nowMs);
+    startMs = new Date(nowDate.getFullYear(), nowDate.getMonth() - 2, 1).getTime();
+  }
+
+  const filtered = (entries || []).filter((entry) => {
+    const ts = parseEntryTimestamp(entry);
+    return ts >= startMs && ts <= upperBoundMs;
+  });
+
+  const pnl = calculatePeriodPnL(filtered);
+
+  return {
+    timeframe,
+    entries: filtered,
+    totalIncome: pnl.totalIncome,
+    totalExpenses: pnl.totalExpenses,
+    netCashFlow: pnl.netProfit,
+    incomeCount: pnl.incomeCount,
+    expenseCount: pnl.expenseCount,
+    transactionCount: pnl.transactionCount,
+    marginPct: pnl.profitMarginPct,
   };
 }

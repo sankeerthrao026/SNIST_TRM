@@ -307,61 +307,199 @@ def calculate_multi_year_projection(req: MultiYearProjectionRequest) -> MultiYea
     )
 
 
+def _entry_timestamp_ms(entry: Any) -> int:
+    """Resolve a logbook entry timestamp in milliseconds."""
+    import datetime
+
+    ts = getattr(entry, "timestamp", None) if not isinstance(entry, dict) else entry.get("timestamp")
+    if isinstance(ts, (int, float)) and ts > 0:
+        return int(ts)
+
+    date_str = getattr(entry, "date", None) if not isinstance(entry, dict) else entry.get("date")
+    if isinstance(date_str, str) and date_str.strip():
+        s = date_str.strip()
+        for fmt in ("%d %b %Y", "%Y-%m-%d"):
+            try:
+                dt = datetime.datetime.strptime(s, fmt)
+                return int(dt.timestamp() * 1000)
+            except ValueError:
+                continue
+    return int(datetime.datetime.now().timestamp() * 1000)
+
+
 def calculate_financial_health(
     total_income: float,
     total_expenses: float,
     entry_count: int = 6,
     has_downward_trend: bool = False,
+    entries: Optional[List[Any]] = None,
+    days_logged_count: Optional[int] = None,
+    available_cash_override: Optional[float] = None,
 ) -> FinancialHealthResponse:
     """
-    Deterministic 0–100 Financial Health Scoring.
-    Weights:
+    Deterministic 0–100 Financial Health / Credit Readiness Scoring.
+    Aligned 30/40/30 weighting with frontend calculateCreditReadiness:
       1. Logging Consistency: 30%
-      2. Profit Trend: 40%
-      3. Expense-to-Income Ratio: 30%
+      2. Operating Profit Stability & Margin: 40%
+      3. Expense Discipline & Cash Buffer: 30%
+    Enforces minimum history requirement (entry_count >= 4 and days_logged >= 3).
     """
+    import datetime
+
+    if entries is not None:
+        entry_count = len(entries)
+        total_income = sum(
+            abs(float(e.amount if not isinstance(e, dict) else e.get("amount", 0)))
+            for e in entries
+            if (e.type if not isinstance(e, dict) else e.get("type")) == "income"
+        )
+        total_expenses = sum(
+            abs(float(e.amount if not isinstance(e, dict) else e.get("amount", 0)))
+            for e in entries
+            if (e.type if not isinstance(e, dict) else e.get("type")) == "expense"
+        )
+
     # 1. Logging Consistency (30%)
-    if entry_count >= 10:
-        logging_score = 100
-    elif entry_count >= 5:
-        logging_score = 85
-    elif entry_count >= 2:
-        logging_score = 65
+    if entry_count <= 0:
+        logging_score = 30
+        effective_days = 0
     else:
-        logging_score = 40
-
-    # 2. Expense-to-Income Ratio (30%)
-    if total_income <= 0:
-        expense_ratio_score = 30
-    else:
-        ratio = total_expenses / total_income
-        if ratio <= 0.40:
-            expense_ratio_score = 100
-        elif ratio <= 0.60:
-            expense_ratio_score = 85
-        elif ratio <= 0.80:
-            expense_ratio_score = 70
-        elif ratio <= 1.00:
-            expense_ratio_score = 50
+        longest_gap_days = 0
+        if entries is not None:
+            unique_days = set()
+            timestamps: List[int] = []
+            for e in entries:
+                t = _entry_timestamp_ms(e)
+                timestamps.append(t)
+                dt = datetime.datetime.fromtimestamp(t / 1000.0)
+                unique_days.add(f"{dt.year}-{dt.month}-{dt.day}")
+            effective_days = len(unique_days)
+            timestamps.sort()
+            for i in range(1, len(timestamps)):
+                gap = int((timestamps[i] - timestamps[i - 1]) // (24 * 3600 * 1000))
+                if gap > longest_gap_days:
+                    longest_gap_days = gap
         else:
-            expense_ratio_score = 25
+            effective_days = days_logged_count if days_logged_count is not None else entry_count
 
-    # 3. Profit Trend (40%)
-    net = total_income - total_expenses
-    if net > 0 and not has_downward_trend:
-        trend_score = 95
-    elif net > 0 and has_downward_trend:
-        trend_score = 70
-    elif net == 0:
-        trend_score = 50
+        if effective_days >= 10:
+            base_log = 95
+        elif effective_days >= 6:
+            base_log = 85
+        elif effective_days >= 4:
+            base_log = 75
+        elif effective_days >= 2:
+            base_log = 60
+        else:
+            base_log = 45
+
+        if entry_count >= 8:
+            base_log = min(100, base_log + 5)
+
+        if longest_gap_days > 14:
+            base_log = max(25, base_log - 15)
+        elif longest_gap_days > 7:
+            base_log = max(30, base_log - 5)
+
+        logging_score = min(100, max(0, base_log))
+
+    # 2. Operating Profit Stability & Margin (40%)
+    net_profit = total_income - total_expenses
+    if entry_count <= 0:
+        trend_score = 35
     else:
-        trend_score = 25
+        profit_margin_pct = round((net_profit / total_income) * 100) if total_income > 0 else 0
+        if profit_margin_pct >= 30:
+            base_profit = 95
+        elif profit_margin_pct >= 20:
+            base_profit = 85
+        elif profit_margin_pct >= 10:
+            base_profit = 75
+        elif profit_margin_pct > 0:
+            base_profit = 60
+        elif profit_margin_pct == 0:
+            base_profit = 45
+        else:
+            base_profit = 25
 
-    final_score = round(
-        (logging_score * 0.30) + (trend_score * 0.40) + (expense_ratio_score * 0.30)
+        if entries is not None and len(entries) >= 4:
+            sorted_entries = sorted(entries, key=_entry_timestamp_ms)
+            mid = len(sorted_entries) // 2
+            first_half = sorted_entries[:mid]
+            second_half = sorted_entries[mid:]
+
+            def _half_net(group: List[Any]) -> float:
+                total = 0.0
+                for e in group:
+                    amt = float(e.amount if not isinstance(e, dict) else e.get("amount", 0))
+                    etype = e.type if not isinstance(e, dict) else e.get("type")
+                    total += amt if etype == "income" else -amt
+                return total
+
+            net1 = _half_net(first_half)
+            net2 = _half_net(second_half)
+            if net1 > 0 and net2 > 0:
+                base_profit = min(100, base_profit + 5)
+            elif net1 > 0 and net2 < 0:
+                base_profit = max(20, base_profit - 10)
+        elif entry_count >= 4:
+            if not has_downward_trend and net_profit > 0:
+                base_profit = min(100, base_profit + 5)
+            elif has_downward_trend:
+                base_profit = max(20, base_profit - 10)
+
+        trend_score = min(100, max(0, base_profit))
+
+    # 3. Expense Discipline & Cash Buffer (30%)
+    expense_ratio_pct = (
+        round((total_expenses / total_income) * 100)
+        if total_income > 0
+        else (100 if total_expenses > 0 else 0)
     )
+    available_cash = (
+        float(available_cash_override)
+        if available_cash_override is not None
+        else max(0.0, net_profit)
+    )
+    daily_burn = round(total_expenses / 30) if total_expenses > 0 else 0
+    runway_days = round(available_cash / daily_burn) if daily_burn > 0 else 999
 
-    if final_score >= 80:
+    if expense_ratio_pct <= 45:
+        base_exp = 95
+    elif expense_ratio_pct <= 60:
+        base_exp = 85
+    elif expense_ratio_pct <= 75:
+        base_exp = 70
+    elif expense_ratio_pct <= 85:
+        base_exp = 50
+    else:
+        base_exp = 25
+
+    if runway_days >= 60:
+        base_exp = min(100, base_exp + 5)
+    elif runway_days < 30:
+        base_exp = max(20, base_exp - 15)
+
+    expense_ratio_score = min(100, max(0, base_exp))
+
+    raw_overall = (logging_score * 0.30) + (trend_score * 0.40) + (expense_ratio_score * 0.30)
+    final_score = min(100, max(0, round(raw_overall)))
+
+    # Minimum history requirement before showing a high score
+    insufficient_history = entry_count < 4 or effective_days < 3
+    if insufficient_history:
+        final_score = min(final_score, 55)
+        status = "caution"
+        status_te = "జాగ్రత్త అవసరం (Caution)"
+        summary = (
+            f"Insufficient logbook history ({entry_count} entries across {effective_days} days). "
+            "Log at least 4 transactions across 3+ days to unlock full credit readiness scoring."
+        )
+        summary_te = (
+            f"లాగ్‌బుక్ చరిత్ర తక్కువగా ఉంది ({effective_days} రోజుల్లో {entry_count} నమోదులు). "
+            "పూర్తి క్రెడిట్ స్కోర్ కోసం కనీసం 3+ రోజుల్లో 4 లావాదేవీలను నమోదు చేయండి."
+        )
+    elif final_score >= 80:
         status = "excellent"
         status_te = "ఉత్తమ ఆర్థిక ఆరోగ్యం (Excellent)"
         summary = "Strong operating cash buffer with high savings margin. High loan repayment capacity."

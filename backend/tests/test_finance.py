@@ -62,6 +62,18 @@ def test_financial_health_scoring():
     assert health_strained.score < 60
     assert health_strained.status == "caution"
 
+    # Minimum history requirement: high income & low expenses but < 4 entries -> capped <= 55
+    health_sparse = calculate_financial_health(
+        total_income=50000.0,
+        total_expenses=10000.0,
+        entry_count=2,
+        days_logged_count=2,
+        has_downward_trend=False,
+    )
+    assert health_sparse.score <= 55
+    assert health_sparse.status == "caution"
+    assert "history" in health_sparse.summary.lower()
+
 def test_tailored_scheme_woman_vs_general():
     # Profile 1: Woman Entrepreneur (Anita Sharma, Dairy, Loan ₹9,00,000)
     woman_req = FinanceAdviceRequest(

@@ -218,6 +218,7 @@ class RiskAnalysisRequest(BaseModel):
     totalIncome: float = 0.0
     totalExpenses: float = 0.0
     netCashFlow: float = 0.0
+    currentPeriodNetCashFlow: Optional[float] = None
     previousNetCashFlow: Optional[float] = None
 
 class RiskAnalysisResponse(BaseModel):

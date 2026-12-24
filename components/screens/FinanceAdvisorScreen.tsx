@@ -87,6 +87,8 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
     healthScore,
     selectedSchemeId,
     setSelectedSchemeId,
+    pendingRiskHandoff,
+    dismissRiskHandoff,
   } = useApp();
   const t = dictionary.finance;
   const isTe = language === 'te';
@@ -143,6 +145,27 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const voiceControllerRef = useRef<SpeechController | null>(null);
+  const lastInjectedHandoffIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!pendingRiskHandoff || pendingRiskHandoff.id === lastInjectedHandoffIdRef.current) return;
+    lastInjectedHandoffIdRef.current = pendingRiskHandoff.id;
+
+    const numbersText = pendingRiskHandoff.numbers
+      .map((n) => `• ${isTe ? n.labelTe : n.label}: **${n.value}**`)
+      .join('\n');
+
+    const alertMessage: AdvisorChatMessage = {
+      id: `risk-msg-${pendingRiskHandoff.id}`,
+      role: 'assistant',
+      timestamp: formatTime(),
+      content: isTe
+        ? `⚠️ **రిస్క్ హెచ్చరిక (${pendingRiskHandoff.primaryRisk.ruleCode} — ${pendingRiskHandoff.titleTe})**\n\n**కారణం:** ${pendingRiskHandoff.causeTe}\n\n**ప్రధాన గణాంకాలు:**\n${numbersText}\n\n**సిఫార్సు చేసిన చర్య:** ${pendingRiskHandoff.recommendedActionTe}`
+        : `⚠️ **Risk Alert (${pendingRiskHandoff.primaryRisk.ruleCode} — ${pendingRiskHandoff.title})**\n\n**Cause:** ${pendingRiskHandoff.cause}\n\n**Key Numbers:**\n${numbersText}\n\n**Recommended Action:** ${pendingRiskHandoff.recommendedAction}`,
+    };
+
+    setMessages((prev) => [...prev, alertMessage]);
+  }, [pendingRiskHandoff, isTe]);
 
   const handleNewConversation = () => {
     const newId = `conv-fin-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
@@ -554,6 +577,72 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
 
   return (
     <div className="flex flex-col gap-6">
+      {/* Deterministic Rule-Based Risk Handoff Card */}
+      {pendingRiskHandoff && (
+        <section
+          role="alert"
+          className="rounded-2xl border-2 border-amber-500/50 bg-amber-500/10 p-5 sm:p-6 shadow-sm"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div className="space-y-3 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-0.5 text-xs font-bold text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="size-3.5" />
+                  {pendingRiskHandoff.primaryRisk.ruleCode} • {isTe ? 'రిస్క్ హెచ్చరిక' : 'Rule-Based Risk Alert'}
+                </span>
+                <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  {isTe ? pendingRiskHandoff.titleTe : pendingRiskHandoff.title}
+                </span>
+              </div>
+
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-900/80 dark:text-amber-300/80">
+                  {isTe ? 'కారణం' : 'Cause'}
+                </p>
+                <p className="mt-1 text-sm font-medium text-foreground">
+                  {isTe ? pendingRiskHandoff.causeTe : pendingRiskHandoff.cause}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {pendingRiskHandoff.numbers.map((num, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-amber-500/30 bg-background/80 p-3"
+                  >
+                    <p className="text-[11px] text-muted-foreground">
+                      {isTe ? num.labelTe : num.label}
+                    </p>
+                    <p className="mt-0.5 text-sm font-bold tabular-nums text-foreground">
+                      {num.value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                  {isTe ? 'సిఫార్సు చేసిన తదుపరి చర్య' : 'Recommended Action'}
+                </p>
+                <p className="mt-1 text-xs sm:text-sm text-foreground leading-relaxed">
+                  {isTe ? pendingRiskHandoff.recommendedActionTe : pendingRiskHandoff.recommendedAction}
+                </p>
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={dismissRiskHandoff}
+              className="shrink-0 text-xs border-amber-500/40 hover:bg-amber-500/20 cursor-pointer"
+            >
+              {isTe ? 'మూసివేయండి' : 'Dismiss'}
+            </Button>
+          </div>
+        </section>
+      )}
+
       {/* 1. Header & Entrepreneur Demographic Profile Bar */}
       <section className="rounded-2xl border bg-card p-5 sm:p-6 shadow-xs hover-lift">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b">

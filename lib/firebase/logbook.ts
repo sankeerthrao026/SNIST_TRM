@@ -1,5 +1,31 @@
 import { firestoreInstance, isFirebaseConfigured } from './config';
 import { collection, addDoc, getDocs, deleteDoc, updateDoc, doc, query, orderBy, setDoc } from 'firebase/firestore';
+import { formatDisplayDateToIso } from '@/lib/utils/date';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RELATIVE_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatRelativeEntryDate(daysAgo: number): { date: string; timestamp: number } {
+  const d = new Date(Date.now() - daysAgo * DAY_MS);
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = RELATIVE_MONTH_NAMES[d.getMonth()];
+  const year = d.getFullYear();
+  return {
+    date: `${day} ${month} ${year}`,
+    timestamp: d.getTime(),
+  };
+}
+
+function getEntryTimestampMs(entry: any): number {
+  if (typeof entry?.timestamp === 'number' && !isNaN(entry.timestamp) && entry.timestamp > 0) {
+    return entry.timestamp;
+  }
+  if (typeof entry?.date === 'string' && entry.date.trim()) {
+    const parsed = new Date(formatDisplayDateToIso(entry.date)).getTime();
+    if (!isNaN(parsed)) return parsed;
+  }
+  return 0;
+}
 
 export interface LogbookEntry {
   id: string;
@@ -35,386 +61,492 @@ export interface KhataEntry {
   timestamp: number;
 }
 
-export const INITIAL_KHATA_ENTRIES: KhataEntry[] = [
-  {
-    id: 'khata-anita-c1',
-    partyName: 'Warangal Milk Cooperative Society',
-    partyPhone: '9848011220',
-    type: 'customer_credit',
-    amount: 8500,
-    paidAmount: 0,
-    dateGiven: '02 Sep 2026',
-    dueDate: '10 Sep 2026',
-    status: 'unpaid',
-    notes: 'Weekly cooperative milk payment',
-    payments: [],
-    timestamp: 1787824800000,
-  },
-  {
-    id: 'khata-anita-c2',
-    partyName: 'Local Village Milk Customers (K. Rao)',
-    partyPhone: '9848011221',
-    type: 'customer_credit',
-    amount: 5200,
-    paidAmount: 0,
-    dateGiven: '06 Sep 2026',
-    dueDate: '15 Sep 2026',
-    status: 'unpaid',
-    notes: 'Local milk sales',
-    payments: [],
-    timestamp: 1788170400000,
-  },
-  {
-    id: 'khata-anita-c3',
-    partyName: 'Warangal Milk Cooperative Bulk Center',
-    partyPhone: '9848011222',
-    type: 'customer_credit',
-    amount: 9800,
-    paidAmount: 0,
-    dateGiven: '10 Sep 2026',
-    dueDate: '20 Sep 2026',
-    status: 'unpaid',
-    notes: 'Cooperative bulk milk supply',
-    payments: [],
-    timestamp: 1788516000000,
-  },
-  {
-    id: 'khata-anita-c4',
-    partyName: 'Warangal Milk Cooperative Society',
-    partyPhone: '9848011220',
-    type: 'customer_credit',
-    amount: 8700,
-    paidAmount: 0,
-    dateGiven: '14 Sep 2026',
-    dueDate: '24 Sep 2026',
-    status: 'unpaid',
-    notes: 'Weekly cooperative milk payment',
-    payments: [],
-    timestamp: 1788861600000,
-  },
-  {
-    id: 'khata-anita-c5',
-    partyName: 'Sri Laxmi Sweets & Dairy Outlet',
-    partyPhone: '9848011223',
-    type: 'customer_credit',
-    amount: 7500,
-    paidAmount: 0,
-    dateGiven: '18 Sep 2026',
-    dueDate: '28 Sep 2026',
-    status: 'unpaid',
-    notes: 'Bulk milk supply',
-    payments: [],
-    timestamp: 1789207200000,
-  },
-  {
-    id: 'khata-anita-c6',
-    partyName: 'Morning Residential Delivery Route',
-    partyPhone: '9848011224',
-    type: 'customer_credit',
-    amount: 6000,
-    paidAmount: 0,
-    dateGiven: '22 Sep 2026',
-    dueDate: '30 Sep 2026',
-    status: 'unpaid',
-    notes: 'Retail milk delivery',
-    payments: [],
-    timestamp: 1789552800000,
-  },
-  {
-    id: 'khata-anita-d1',
-    partyName: 'Balaji Agro Cattle Feed Depot',
-    partyPhone: '9848022331',
-    type: 'supplier_credit',
-    amount: 3200,
-    paidAmount: 0,
-    dateGiven: '03 Sep 2026',
-    dueDate: '15 Sep 2026',
-    status: 'unpaid',
-    notes: 'Cattle feed and mineral mix',
-    payments: [],
-    timestamp: 1787911200000,
-  },
-  {
-    id: 'khata-anita-d2',
-    partyName: 'Dr. Reddy Veterinary Clinic',
-    partyPhone: '9848022332',
-    type: 'supplier_credit',
-    amount: 1500,
-    paidAmount: 0,
-    dateGiven: '08 Sep 2026',
-    dueDate: '18 Sep 2026',
-    status: 'unpaid',
-    notes: 'Veterinary visit and medicines',
-    payments: [],
-    timestamp: 1788343200000,
-  },
-  {
-    id: 'khata-anita-d3',
-    partyName: 'Kishan Green Fodder Depot',
-    partyPhone: '9848022333',
-    type: 'supplier_credit',
-    amount: 2800,
-    paidAmount: 0,
-    dateGiven: '12 Sep 2026',
-    dueDate: '22 Sep 2026',
-    status: 'unpaid',
-    notes: 'Fodder purchase',
-    payments: [],
-    timestamp: 1788688800000,
-  },
-  {
-    id: 'khata-anita-d4',
-    partyName: 'TSSPDCL Rural Electricity & Water Supply',
-    partyPhone: '9848022334',
-    type: 'supplier_credit',
-    amount: 1200,
-    paidAmount: 0,
-    dateGiven: '16 Sep 2026',
-    dueDate: '26 Sep 2026',
-    status: 'unpaid',
-    notes: 'Electricity and water',
-    payments: [],
-    timestamp: 1789034400000,
-  },
-  {
-    id: 'khata-anita-d5',
-    partyName: 'Venkata Dairy Equipment Services',
-    partyPhone: '9848022335',
-    type: 'supplier_credit',
-    amount: 2000,
-    paidAmount: 0,
-    dateGiven: '20 Sep 2026',
-    dueDate: '30 Sep 2026',
-    status: 'unpaid',
-    notes: 'Dairy equipment maintenance',
-    payments: [],
-    timestamp: 1789380000000,
-  },
-  {
-    id: 'khata-anita-d6',
-    partyName: 'Sri Sai Milk Transport Logistics',
-    partyPhone: '9848022336',
-    type: 'supplier_credit',
-    amount: 2000,
-    paidAmount: 0,
-    dateGiven: '24 Sep 2026',
-    dueDate: '04 Oct 2026',
-    status: 'unpaid',
-    notes: 'Transport and delivery expenses',
-    payments: [],
-    timestamp: 1789725600000,
-  },
-];
+export function buildInitialKhataEntries(): KhataEntry[] {
+  const d = (daysAgo: number) => formatRelativeEntryDate(daysAgo);
+  const due = (daysAgoGiven: number, termDays: number) => formatRelativeEntryDate(daysAgoGiven - termDays).date;
+  return [
+    {
+      id: 'khata-anita-c1',
+      partyName: 'Warangal Milk Cooperative Society',
+      partyPhone: '9848011220',
+      type: 'customer_credit',
+      amount: 8500,
+      paidAmount: 0,
+      dateGiven: d(26).date,
+      dueDate: due(26, 8),
+      status: 'unpaid',
+      notes: 'Weekly cooperative milk payment',
+      payments: [],
+      timestamp: d(26).timestamp,
+    },
+    {
+      id: 'khata-anita-c2',
+      partyName: 'Local Village Milk Customers (K. Rao)',
+      partyPhone: '9848011221',
+      type: 'customer_credit',
+      amount: 5200,
+      paidAmount: 0,
+      dateGiven: d(23).date,
+      dueDate: due(23, 9),
+      status: 'unpaid',
+      notes: 'Local milk sales',
+      payments: [],
+      timestamp: d(23).timestamp,
+    },
+    {
+      id: 'khata-anita-c3',
+      partyName: 'Warangal Milk Cooperative Bulk Center',
+      partyPhone: '9848011222',
+      type: 'customer_credit',
+      amount: 9800,
+      paidAmount: 0,
+      dateGiven: d(19).date,
+      dueDate: due(19, 10),
+      status: 'unpaid',
+      notes: 'Cooperative bulk milk supply',
+      payments: [],
+      timestamp: d(19).timestamp,
+    },
+    {
+      id: 'khata-anita-c4',
+      partyName: 'Warangal Milk Cooperative Society',
+      partyPhone: '9848011220',
+      type: 'customer_credit',
+      amount: 8700,
+      paidAmount: 0,
+      dateGiven: d(14).date,
+      dueDate: due(14, 10),
+      status: 'unpaid',
+      notes: 'Weekly cooperative milk payment',
+      payments: [],
+      timestamp: d(14).timestamp,
+    },
+    {
+      id: 'khata-anita-c5',
+      partyName: 'Sri Laxmi Sweets & Dairy Outlet',
+      partyPhone: '9848011223',
+      type: 'customer_credit',
+      amount: 7500,
+      paidAmount: 0,
+      dateGiven: d(9).date,
+      dueDate: due(9, 10),
+      status: 'unpaid',
+      notes: 'Bulk milk supply',
+      payments: [],
+      timestamp: d(9).timestamp,
+    },
+    {
+      id: 'khata-anita-c6',
+      partyName: 'Morning Residential Delivery Route',
+      partyPhone: '9848011224',
+      type: 'customer_credit',
+      amount: 6000,
+      paidAmount: 0,
+      dateGiven: d(4).date,
+      dueDate: due(4, 8),
+      status: 'unpaid',
+      notes: 'Retail milk delivery',
+      payments: [],
+      timestamp: d(4).timestamp,
+    },
+    {
+      id: 'khata-anita-d1',
+      partyName: 'Balaji Agro Cattle Feed Depot',
+      partyPhone: '9848022331',
+      type: 'supplier_credit',
+      amount: 3200,
+      paidAmount: 0,
+      dateGiven: d(25).date,
+      dueDate: due(25, 12),
+      status: 'unpaid',
+      notes: 'Cattle feed and mineral mix',
+      payments: [],
+      timestamp: d(25).timestamp,
+    },
+    {
+      id: 'khata-anita-d2',
+      partyName: 'Dr. Reddy Veterinary Clinic',
+      partyPhone: '9848022332',
+      type: 'supplier_credit',
+      amount: 1500,
+      paidAmount: 0,
+      dateGiven: d(21).date,
+      dueDate: due(21, 10),
+      status: 'unpaid',
+      notes: 'Veterinary visit and medicines',
+      payments: [],
+      timestamp: d(21).timestamp,
+    },
+    {
+      id: 'khata-anita-d3',
+      partyName: 'Kishan Green Fodder Depot',
+      partyPhone: '9848022333',
+      type: 'supplier_credit',
+      amount: 2800,
+      paidAmount: 0,
+      dateGiven: d(16).date,
+      dueDate: due(16, 10),
+      status: 'unpaid',
+      notes: 'Fodder purchase',
+      payments: [],
+      timestamp: d(16).timestamp,
+    },
+    {
+      id: 'khata-anita-d4',
+      partyName: 'TSSPDCL Rural Electricity & Water Supply',
+      partyPhone: '9848022334',
+      type: 'supplier_credit',
+      amount: 1200,
+      paidAmount: 0,
+      dateGiven: d(11).date,
+      dueDate: due(11, 10),
+      status: 'unpaid',
+      notes: 'Electricity and water',
+      payments: [],
+      timestamp: d(11).timestamp,
+    },
+    {
+      id: 'khata-anita-d5',
+      partyName: 'Venkata Dairy Equipment Services',
+      partyPhone: '9848022335',
+      type: 'supplier_credit',
+      amount: 2000,
+      paidAmount: 0,
+      dateGiven: d(6).date,
+      dueDate: due(6, 10),
+      status: 'unpaid',
+      notes: 'Dairy equipment maintenance',
+      payments: [],
+      timestamp: d(6).timestamp,
+    },
+    {
+      id: 'khata-anita-d6',
+      partyName: 'Sri Sai Milk Transport Logistics',
+      partyPhone: '9848022336',
+      type: 'supplier_credit',
+      amount: 2000,
+      paidAmount: 0,
+      dateGiven: d(2).date,
+      dueDate: due(2, 10),
+      status: 'unpaid',
+      notes: 'Transport and delivery expenses',
+      payments: [],
+      timestamp: d(2).timestamp,
+    },
+  ];
+}
 
-export const INITIAL_DEMO_ENTRIES: LogbookEntry[] = [
-  {
-    id: 'demo-exp-6',
-    date: '24 Sep 2026',
-    amount: 2000,
-    type: 'expense',
-    category: 'Transport',
-    note: 'Transport and delivery expenses',
-    tags: ['#transport', '#delivery'],
-    timestamp: 1789725600000,
-  },
-  {
-    id: 'demo-inc-6',
-    date: '22 Sep 2026',
-    amount: 6000,
-    type: 'income',
-    category: 'Sales',
-    note: 'Retail morning milk delivery',
-    tags: ['#morning_batch', '#retail'],
-    timestamp: 1789552800000,
-  },
-  {
-    id: 'demo-exp-5',
-    date: '20 Sep 2026',
-    amount: 2000,
-    type: 'expense',
-    category: 'Equipment Maintenance',
-    note: 'Dairy equipment maintenance',
-    tags: ['#maintenance', '#equipment'],
-    timestamp: 1789380000000,
-  },
-  {
-    id: 'demo-inc-5',
-    date: '18 Sep 2026',
-    amount: 7500,
-    type: 'income',
-    category: 'Sales',
-    note: 'Bulk milk supply',
-    tags: ['#bulk_supply', '#dairy'],
-    timestamp: 1789207200000,
-  },
-  {
-    id: 'demo-exp-4',
-    date: '16 Sep 2026',
-    amount: 1200,
-    type: 'expense',
-    category: 'Rent & Power',
-    note: 'Electricity and water',
-    tags: ['#utilities', '#electricity'],
-    timestamp: 1789034400000,
-  },
-  {
-    id: 'demo-inc-4',
-    date: '14 Sep 2026',
-    amount: 8700,
-    type: 'income',
-    category: 'Cooperative Payout',
-    note: 'Weekly cooperative milk payment',
-    tags: ['#cooperative', '#weekly_payout'],
-    timestamp: 1788861600000,
-  },
-  {
-    id: 'demo-exp-3',
-    date: '12 Sep 2026',
-    amount: 2800,
-    type: 'expense',
-    category: 'Feed / Supplies',
-    note: 'Fodder purchase',
-    tags: ['#fodder', '#green_feed'],
-    timestamp: 1788688800000,
-  },
-  {
-    id: 'demo-inc-3',
-    date: '10 Sep 2026',
-    amount: 9800,
-    type: 'income',
-    category: 'Cooperative Payout',
-    note: 'Cooperative bulk milk supply',
-    tags: ['#bulk_deal', '#cooperative'],
-    timestamp: 1788516000000,
-  },
-  {
-    id: 'demo-exp-2',
-    date: '08 Sep 2026',
-    amount: 1500,
-    type: 'expense',
-    category: 'Healthcare / Veterinary',
-    note: 'Veterinary visit and medicines',
-    tags: ['#veterinary', '#healthcare'],
-    timestamp: 1788343200000,
-  },
-  {
-    id: 'demo-inc-2',
-    date: '06 Sep 2026',
-    amount: 5200,
-    type: 'income',
-    category: 'Sales',
-    note: 'Local milk sales',
-    tags: ['#retail', '#local_sales'],
-    timestamp: 1788170400000,
-  },
-  {
-    id: 'demo-exp-1',
-    date: '03 Sep 2026',
-    amount: 3200,
-    type: 'expense',
-    category: 'Feed / Supplies',
-    note: 'Cattle feed and mineral mix',
-    tags: ['#feed', '#supplies'],
-    timestamp: 1787911200000,
-  },
-  {
-    id: 'demo-inc-1',
-    date: '02 Sep 2026',
-    amount: 8500,
-    type: 'income',
-    category: 'Cooperative Payout',
-    note: 'Weekly cooperative milk payment',
-    tags: ['#cooperative', '#milk_supply'],
-    timestamp: 1787824800000,
-  },
-];
+export const INITIAL_KHATA_ENTRIES: KhataEntry[] = buildInitialKhataEntries();
 
-export const INITIAL_KIRANA_ENTRIES: LogbookEntry[] = [
-  {
-    id: 'kirana-1',
-    date: '18 Sep 2026',
-    amount: 14200,
-    type: 'income',
-    category: 'Sales',
-    note: 'Daily counter retail sales & groceries',
-    timestamp: Date.now() - 86400000 * 1,
-  },
-  {
-    id: 'kirana-2',
-    date: '17 Sep 2026',
-    amount: 8500,
-    type: 'expense',
-    category: 'Inventory',
-    note: 'Wholesale grains, pulses & edible oil restock',
-    timestamp: Date.now() - 86400000 * 2,
-  },
-  {
-    id: 'kirana-3',
-    date: '15 Sep 2026',
-    amount: 9800,
-    type: 'income',
-    category: 'Sales',
-    note: 'UPI QR settlements & festival snack packages',
-    timestamp: Date.now() - 86400000 * 4,
-  },
-  {
-    id: 'kirana-4',
-    date: '12 Sep 2026',
-    amount: 1200,
-    type: 'expense',
-    category: 'Utilities',
-    note: 'Shop electricity bill & refrigerator maintenance',
-    timestamp: Date.now() - 86400000 * 7,
-  },
-  {
-    id: 'kirana-5',
-    date: '08 Sep 2026',
-    amount: 16500,
-    type: 'income',
-    category: 'Sales',
-    note: 'Weekly mandi bulk supply to village tiffin centers',
-    timestamp: Date.now() - 86400000 * 11,
-  },
-];
+export function buildInitialDemoEntries(): LogbookEntry[] {
+  const d = (daysAgo: number) => formatRelativeEntryDate(daysAgo);
+  return [
+    // Current 30-day period (2 to 26 days ago): ₹45,700 income, ₹12,700 expenses (net ₹33,000)
+    {
+      id: 'demo-exp-6',
+      ...d(2),
+      amount: 2000,
+      type: 'expense',
+      category: 'Transport',
+      note: 'Transport and delivery expenses',
+      tags: ['#transport', '#delivery'],
+    },
+    {
+      id: 'demo-inc-6',
+      ...d(4),
+      amount: 6000,
+      type: 'income',
+      category: 'Sales',
+      note: 'Retail morning milk delivery',
+      tags: ['#morning_batch', '#retail'],
+    },
+    {
+      id: 'demo-exp-5',
+      ...d(6),
+      amount: 2000,
+      type: 'expense',
+      category: 'Equipment Maintenance',
+      note: 'Dairy equipment maintenance',
+      tags: ['#maintenance', '#equipment'],
+    },
+    {
+      id: 'demo-inc-5',
+      ...d(9),
+      amount: 7500,
+      type: 'income',
+      category: 'Sales',
+      note: 'Bulk milk supply',
+      tags: ['#bulk_supply', '#dairy'],
+    },
+    {
+      id: 'demo-exp-4',
+      ...d(11),
+      amount: 1200,
+      type: 'expense',
+      category: 'Rent & Power',
+      note: 'Electricity and water',
+      tags: ['#utilities', '#electricity'],
+    },
+    {
+      id: 'demo-inc-4',
+      ...d(14),
+      amount: 8700,
+      type: 'income',
+      category: 'Cooperative Payout',
+      note: 'Weekly cooperative milk payment',
+      tags: ['#cooperative', '#weekly_payout'],
+    },
+    {
+      id: 'demo-exp-3',
+      ...d(16),
+      amount: 2800,
+      type: 'expense',
+      category: 'Feed / Supplies',
+      note: 'Fodder purchase',
+      tags: ['#fodder', '#green_feed'],
+    },
+    {
+      id: 'demo-inc-3',
+      ...d(19),
+      amount: 9800,
+      type: 'income',
+      category: 'Cooperative Payout',
+      note: 'Cooperative bulk milk supply',
+      tags: ['#bulk_deal', '#cooperative'],
+    },
+    {
+      id: 'demo-exp-2',
+      ...d(21),
+      amount: 1500,
+      type: 'expense',
+      category: 'Healthcare / Veterinary',
+      note: 'Veterinary visit and medicines',
+      tags: ['#veterinary', '#healthcare'],
+    },
+    {
+      id: 'demo-inc-2',
+      ...d(23),
+      amount: 5200,
+      type: 'income',
+      category: 'Sales',
+      note: 'Local milk sales',
+      tags: ['#retail', '#local_sales'],
+    },
+    {
+      id: 'demo-exp-1',
+      ...d(25),
+      amount: 3200,
+      type: 'expense',
+      category: 'Feed / Supplies',
+      note: 'Cattle feed and mineral mix',
+      tags: ['#feed', '#supplies'],
+    },
+    {
+      id: 'demo-inc-1',
+      ...d(26),
+      amount: 8500,
+      type: 'income',
+      category: 'Cooperative Payout',
+      note: 'Weekly cooperative milk payment',
+      tags: ['#cooperative', '#milk_supply'],
+    },
+    // Previous 30-day period (32 to 56 days ago): ₹42,000 income, ₹12,000 expenses (net ₹30,000)
+    {
+      id: 'demo-prev-exp-4',
+      ...d(32),
+      amount: 2500,
+      type: 'expense',
+      category: 'Transport',
+      note: 'Previous cycle milk transport & chilling',
+      tags: ['#transport', '#chilling'],
+    },
+    {
+      id: 'demo-prev-inc-4',
+      ...d(35),
+      amount: 11000,
+      type: 'income',
+      category: 'Cooperative Payout',
+      note: 'Previous cycle cooperative milk settlement',
+      tags: ['#cooperative', '#settlement'],
+    },
+    {
+      id: 'demo-prev-exp-3',
+      ...d(39),
+      amount: 3500,
+      type: 'expense',
+      category: 'Feed / Supplies',
+      note: 'Previous cycle dry fodder & mineral supplement',
+      tags: ['#fodder', '#feed'],
+    },
+    {
+      id: 'demo-prev-inc-3',
+      ...d(42),
+      amount: 10500,
+      type: 'income',
+      category: 'Sales',
+      note: 'Previous cycle bulk dairy & sweet shop supply',
+      tags: ['#bulk_supply', '#dairy'],
+    },
+    {
+      id: 'demo-prev-exp-2',
+      ...d(46),
+      amount: 2200,
+      type: 'expense',
+      category: 'Healthcare / Veterinary',
+      note: 'Previous cycle routine cattle checkup & tonic',
+      tags: ['#veterinary', '#healthcare'],
+    },
+    {
+      id: 'demo-prev-inc-2',
+      ...d(49),
+      amount: 10500,
+      type: 'income',
+      category: 'Cooperative Payout',
+      note: 'Previous cycle cooperative milk payout',
+      tags: ['#cooperative', '#weekly_payout'],
+    },
+    {
+      id: 'demo-prev-exp-1',
+      ...d(53),
+      amount: 3800,
+      type: 'expense',
+      category: 'Feed / Supplies',
+      note: 'Previous cycle cattle feed stock',
+      tags: ['#feed', '#supplies'],
+    },
+    {
+      id: 'demo-prev-inc-1',
+      ...d(56),
+      amount: 10000,
+      type: 'income',
+      category: 'Sales',
+      note: 'Previous cycle local retail milk route',
+      tags: ['#retail', '#local_sales'],
+    },
+  ];
+}
 
-export const INITIAL_WEAVING_ENTRIES: LogbookEntry[] = [
-  {
-    id: 'weaving-1',
-    date: '18 Sep 2026',
-    amount: 22000,
-    type: 'income',
-    category: 'Sales',
-    note: 'Handloom Pochampally silk sarees delivered to weavers cooperative',
-    timestamp: Date.now() - 86400000 * 1,
-  },
-  {
-    id: 'weaving-2',
-    date: '16 Sep 2026',
-    amount: 7800,
-    type: 'expense',
-    category: 'Raw Materials',
-    note: 'Mulberry raw silk yarn & natural dyes purchase',
-    timestamp: Date.now() - 86400000 * 3,
-  },
-  {
-    id: 'weaving-3',
-    date: '14 Sep 2026',
-    amount: 15500,
-    type: 'income',
-    category: 'Sales',
-    note: 'Custom bridal border saree delivery to local boutique',
-    timestamp: Date.now() - 86400000 * 5,
-  },
-  {
-    id: 'weaving-4',
-    date: '10 Sep 2026',
-    amount: 1400,
-    type: 'expense',
-    category: 'Equipment',
-    note: 'Pit loom shuttle replacement & reed tuning',
-    timestamp: Date.now() - 86400000 * 9,
-  },
-];
+export const INITIAL_DEMO_ENTRIES: LogbookEntry[] = buildInitialDemoEntries();
+
+export function buildInitialKiranaEntries(): LogbookEntry[] {
+  const d = (daysAgo: number) => formatRelativeEntryDate(daysAgo);
+  return [
+    {
+      id: 'kirana-1',
+      ...d(1),
+      amount: 14200,
+      type: 'income',
+      category: 'Sales',
+      note: 'Daily counter retail sales & groceries',
+    },
+    {
+      id: 'kirana-2',
+      ...d(2),
+      amount: 8500,
+      type: 'expense',
+      category: 'Inventory',
+      note: 'Wholesale grains, pulses & edible oil restock',
+    },
+    {
+      id: 'kirana-3',
+      ...d(4),
+      amount: 9800,
+      type: 'income',
+      category: 'Sales',
+      note: 'UPI QR settlements & festival snack packages',
+    },
+    {
+      id: 'kirana-4',
+      ...d(7),
+      amount: 1200,
+      type: 'expense',
+      category: 'Utilities',
+      note: 'Shop electricity bill & refrigerator maintenance',
+    },
+    {
+      id: 'kirana-5',
+      ...d(11),
+      amount: 16500,
+      type: 'income',
+      category: 'Sales',
+      note: 'Weekly mandi bulk supply to village tiffin centers',
+    },
+    {
+      id: 'kirana-prev-1',
+      ...d(35),
+      amount: 18500,
+      type: 'income',
+      category: 'Sales',
+      note: 'Previous cycle retail & festival grocery sales',
+    },
+    {
+      id: 'kirana-prev-2',
+      ...d(42),
+      amount: 9500,
+      type: 'expense',
+      category: 'Inventory',
+      note: 'Previous cycle wholesale staples restock',
+    },
+  ];
+}
+
+export const INITIAL_KIRANA_ENTRIES: LogbookEntry[] = buildInitialKiranaEntries();
+
+export function buildInitialWeavingEntries(): LogbookEntry[] {
+  const d = (daysAgo: number) => formatRelativeEntryDate(daysAgo);
+  return [
+    {
+      id: 'weaving-1',
+      ...d(1),
+      amount: 22000,
+      type: 'income',
+      category: 'Sales',
+      note: 'Handloom Pochampally silk sarees delivered to weavers cooperative',
+    },
+    {
+      id: 'weaving-2',
+      ...d(3),
+      amount: 7800,
+      type: 'expense',
+      category: 'Raw Materials',
+      note: 'Mulberry raw silk yarn & natural dyes purchase',
+    },
+    {
+      id: 'weaving-3',
+      ...d(5),
+      amount: 15500,
+      type: 'income',
+      category: 'Sales',
+      note: 'Custom bridal border saree delivery to local boutique',
+    },
+    {
+      id: 'weaving-4',
+      ...d(9),
+      amount: 1400,
+      type: 'expense',
+      category: 'Equipment',
+      note: 'Pit loom shuttle replacement & reed tuning',
+    },
+    {
+      id: 'weaving-prev-1',
+      ...d(36),
+      amount: 24000,
+      type: 'income',
+      category: 'Sales',
+      note: 'Previous cycle cooperative silk saree batch delivery',
+    },
+    {
+      id: 'weaving-prev-2',
+      ...d(44),
+      amount: 8200,
+      type: 'expense',
+      category: 'Raw Materials',
+      note: 'Previous cycle raw silk yarn & zari procurement',
+    },
+  ];
+}
+
+export const INITIAL_WEAVING_ENTRIES: LogbookEntry[] = buildInitialWeavingEntries();
 
 const getStorageKey = (userId: string) => `ruralcred_logbook_${userId}`;
 
@@ -455,7 +587,19 @@ export async function fetchLogbookEntries(userId: string): Promise<LogbookEntry[
       try {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          return parsed;
+          if (!isDemoUser) {
+            return parsed;
+          }
+          const nowMs = Date.now();
+          const thirtyDaysAgoMs = nowMs - 30 * DAY_MS;
+          const hasRecentEntry = parsed.some((entry) => {
+            const t = getEntryTimestampMs(entry);
+            return t >= thirtyDaysAgoMs && t <= nowMs + DAY_MS;
+          });
+          if (hasRecentEntry) {
+            return parsed;
+          }
+          // Stale demo cache (e.g., hardcoded old dates): fall through to refresh with relative dates
         }
       } catch (e) {}
     }
@@ -467,26 +611,29 @@ export async function fetchLogbookEntries(userId: string): Promise<LogbookEntry[
     
     // Seed appropriate demo entries only for demo personas
     if (lowerId.includes('kirana') || lowerId.includes('ramesh')) {
-      localStorage.setItem(key, JSON.stringify(INITIAL_KIRANA_ENTRIES));
-      return INITIAL_KIRANA_ENTRIES;
+      const fresh = buildInitialKiranaEntries();
+      localStorage.setItem(key, JSON.stringify(fresh));
+      return fresh;
     }
     if (lowerId.includes('weaving') || lowerId.includes('lakshmi') || lowerId.includes('handloom')) {
-      localStorage.setItem(key, JSON.stringify(INITIAL_WEAVING_ENTRIES));
-      return INITIAL_WEAVING_ENTRIES;
+      const fresh = buildInitialWeavingEntries();
+      localStorage.setItem(key, JSON.stringify(fresh));
+      return fresh;
     }
     // Default demo entries for anita
-    localStorage.setItem(key, JSON.stringify(INITIAL_DEMO_ENTRIES));
-    return INITIAL_DEMO_ENTRIES;
+    const fresh = buildInitialDemoEntries();
+    localStorage.setItem(key, JSON.stringify(fresh));
+    return fresh;
   }
 
   if (!isDemoUser) return [];
   if (lowerId.includes('kirana') || lowerId.includes('ramesh')) {
-    return INITIAL_KIRANA_ENTRIES;
+    return buildInitialKiranaEntries();
   }
   if (lowerId.includes('weaving') || lowerId.includes('lakshmi')) {
-    return INITIAL_WEAVING_ENTRIES;
+    return buildInitialWeavingEntries();
   }
-  return INITIAL_DEMO_ENTRIES;
+  return buildInitialDemoEntries();
 }
 
 export async function addLogbookEntry(

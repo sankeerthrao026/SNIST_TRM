@@ -5,6 +5,7 @@ import { useApp } from '@/context/AppContext';
 import { useAuth } from '@/context/AuthContext';
 import { formatINR } from '@/lib/utils/currency';
 import { calculateFinancialHealthScore } from '@/lib/finance/engine';
+import { computeOverviewTimeframeSummary, OverviewTimeframe, parseEntryTimestamp } from '@/lib/finance/metrics';
 import { AnimatedNumber } from '@/components/ui/animated-number';
 import {
   ArrowUpRight,
@@ -53,9 +54,6 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
   const {
     profile,
     finance,
-    totalIncome,
-    totalExpenses,
-    netCashFlow,
     healthScore,
     detectedRisks,
     entries,
@@ -66,7 +64,18 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
 
   const { user, isDemo } = useAuth();
   const isTe = language === 'te';
-  const [timeframe, setTimeframe] = useState<'7d' | '30d' | '3m'>('30d');
+  const [timeframe, setTimeframe] = useState<OverviewTimeframe>('30d');
+
+  const timeframeSummary = useMemo(
+    () => computeOverviewTimeframeSummary(entries, timeframe),
+    [entries, timeframe]
+  );
+
+  const timeframeLabel = timeframe === '7d'
+    ? (isTe ? 'గత 7 రోజులు' : 'Last 7 Days')
+    : timeframe === '30d'
+    ? (isTe ? 'గత 30 రోజులు' : 'Last 30 Days')
+    : (isTe ? 'గత 3 నెలలు' : 'Last 3 Months');
 
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -107,21 +116,25 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
       '3m': monthBuckets.map((b) => ({ period: b.period, ...empty() })),
     };
 
+    const nowMs = Date.now();
+    const thirtyDaysAgoMs = nowMs - 30 * DAY_MS;
+    const upperBoundMs = nowMs + DAY_MS;
+
     for (const e of entries) {
-      const dayStart = startOfDayPreserving(e.timestamp || Date.now());
+      const ts = parseEntryTimestamp(e);
+      const dayStart = startOfDayPreserving(ts);
       const dayOffset = (today - dayStart) / DAY_MS;
       if (dayOffset >= 0 && dayOffset < 7) {
         const b = datasets['7d'][6 - Math.floor(dayOffset)];
         if (e.type === 'income') b.Income += e.amount;
         else b.Expense += e.amount;
       }
-      if (dayOffset >= 0 && dayOffset < 28) {
-        const weekIdx = Math.floor(dayOffset / 7);
-        if (weekIdx >= 0 && weekIdx < 4) {
-          const b = datasets['30d'][3 - weekIdx];
-          if (e.type === 'income') b.Income += e.amount;
-          else b.Expense += e.amount;
-        }
+      if (ts >= thirtyDaysAgoMs && ts <= upperBoundMs) {
+        const elapsedRatio = Math.max(0, Math.min(0.9999, (ts - thirtyDaysAgoMs) / (30 * DAY_MS)));
+        const weekIdx = Math.min(3, Math.floor(elapsedRatio * 4));
+        const b = datasets['30d'][weekIdx];
+        if (e.type === 'income') b.Income += e.amount;
+        else b.Expense += e.amount;
       }
       const d = new Date(dayStart);
       const now = new Date(today);
@@ -372,8 +385,8 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-4">
-            <span>{isTe ? 'నికర లాభం' : 'Net Margin'}: <strong className="text-foreground">{Math.round((netCashFlow / (totalIncome || 1)) * 100)}%</strong></span>
-            <span>{isTe ? 'లావాదేవీలు' : 'Transactions'}: <strong className="text-foreground">{entries.length}</strong></span>
+            <span>{isTe ? 'నికర లాభం' : 'Net Margin'}: <strong className="text-foreground">{timeframeSummary.marginPct}%</strong></span>
+            <span>{isTe ? 'లావాదేవీలు' : 'Transactions'} ({timeframeLabel}): <strong className="text-foreground">{timeframeSummary.transactionCount}</strong></span>
           </div>
           <button
             onClick={() => setActive('Cash Flow')}
@@ -397,17 +410,17 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
               <ArrowUpRight className="size-3" />
-              {entries.filter((e) => e.type === 'income').length} {isTe ? 'ఎంట్రీలు' : 'inflows'}
+              {timeframeSummary.incomeCount} {isTe ? 'ఎంట్రీలు' : 'inflows'}
             </span>
           </div>
           <div className="mt-3">
             <p className="text-2xl font-bold font-sora tracking-tight text-foreground">
-              <AnimatedNumber value={totalIncome} formatter={formatINR} />
+              <AnimatedNumber value={timeframeSummary.totalIncome} formatter={formatINR} />
             </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              {entries.length > 0
-                ? (isTe ? 'ధృవీకరించబడిన లాగ్‌బుక్ రికార్డులు' : 'Recorded enterprise income')
-                : (isTe ? 'ఇంకా ఎంట్రీలు నమోదు కాలేదు' : 'No entries recorded yet')}
+              {timeframeSummary.transactionCount > 0
+                ? `${timeframeLabel} • ${isTe ? 'ధృవీకరించబడిన రాబడి' : 'Recorded enterprise income'}`
+                : `${timeframeLabel} • ${isTe ? 'ఎంట్రీలు నమోదు కాలేదు' : 'No entries in this window'}`}
             </p>
           </div>
         </div>
@@ -420,17 +433,17 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-400">
               <ArrowDownRight className="size-3" />
-              {entries.filter((e) => e.type === 'expense').length} {isTe ? 'ఖర్చులు' : 'outflows'}
+              {timeframeSummary.expenseCount} {isTe ? 'ఖర్చులు' : 'outflows'}
             </span>
           </div>
           <div className="mt-3">
             <p className="text-2xl font-bold font-sora tracking-tight text-foreground">
-              <AnimatedNumber value={totalExpenses} formatter={formatINR} />
+              <AnimatedNumber value={timeframeSummary.totalExpenses} formatter={formatINR} />
             </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              {entries.length > 0
-                ? (isTe ? 'నిర్వహణ మరియు ముడిసరుకు ఖర్చులు' : 'Operational & input overhead')
-                : (isTe ? 'ఖర్చుల రికార్డులు లేవు' : 'No recorded expenses')}
+              {timeframeSummary.transactionCount > 0
+                ? `${timeframeLabel} • ${isTe ? 'నిర్వహణ ఖర్చులు' : 'Operational & input overhead'}`
+                : `${timeframeLabel} • ${isTe ? 'ఖర్చుల రికార్డులు లేవు' : 'No recorded expenses'}`}
             </p>
           </div>
         </div>
@@ -442,17 +455,17 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
               {isTe ? 'నికర మిగులు' : 'NET CASH SURPLUS'}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-              {totalIncome > 0 ? Math.round((netCashFlow / totalIncome) * 100) : 0}% {isTe ? 'మార్జిన్' : 'Margin'}
+              {timeframeSummary.marginPct}% {isTe ? 'మార్జిన్' : 'Margin'}
             </span>
           </div>
           <div className="mt-3">
-            <p className={`text-2xl font-bold font-sora tracking-tight ${netCashFlow >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'}`}>
-              <AnimatedNumber value={netCashFlow} formatter={formatINR} />
+            <p className={`text-2xl font-bold font-sora tracking-tight ${timeframeSummary.netCashFlow >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'}`}>
+              <AnimatedNumber value={timeframeSummary.netCashFlow} formatter={formatINR} />
             </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              {entries.length > 0
-                ? (isTe ? 'రుణ వాయిదాల చెల్లింపు సామర్థ్యం' : 'Debt servicing cash cushion')
-                : (isTe ? 'లాగ్‌బుక్‌లో రికార్డు చేయండి' : 'Awaiting logbook entries')}
+              {timeframeSummary.transactionCount > 0
+                ? `${timeframeLabel} • ${isTe ? 'రుణ చెల్లింపు సామర్థ్యం' : 'Debt servicing cash cushion'}`
+                : `${timeframeLabel} • ${isTe ? 'లాగ్‌బుక్‌లో రికార్డు చేయండి' : 'Awaiting logbook entries'}`}
             </p>
           </div>
         </div>

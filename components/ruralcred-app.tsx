@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Bell,
   BookOpen,
@@ -438,6 +438,8 @@ function RuralCredAppInner() {
     toggleTheme,
     profile,
     detectedRisks,
+    pendingRiskHandoff,
+    dismissRiskHandoff,
     dictionary,
     backendMode,
     backendLoading,
@@ -445,6 +447,14 @@ function RuralCredAppInner() {
   } = useApp();
   const { user, signOut, exitDemo, isDemo } = useAuth();
   const isTe = language === 'te';
+  const lastHandoffIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (pendingRiskHandoff && pendingRiskHandoff.id !== lastHandoffIdRef.current) {
+      lastHandoffIdRef.current = pendingRiskHandoff.id;
+      setActive('Finance Advisor');
+    }
+  }, [pendingRiskHandoff]);
 
   const initials = (profile?.name || user?.name || user?.email?.split('@')[0] || (isDemo ? 'Anita Sharma' : 'Entrepreneur'))
     .split(' ')
@@ -625,6 +635,47 @@ function RuralCredAppInner() {
             )}
           </div>
         </header>
+
+        {/* Risk Rule Tripped Alert Banner */}
+        {pendingRiskHandoff && (
+          <div
+            role="alert"
+            className="mx-4 mt-4 sm:mx-8 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
+          >
+            <div className="flex items-start gap-2.5">
+              <ShieldAlert className="size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-amber-900 dark:text-amber-200">
+                  {isTe ? 'రిస్క్ నియమం ట్రిగ్గర్ అయింది: ' : 'Risk Alert Triggered: '}
+                  {isTe ? pendingRiskHandoff.titleTe : pendingRiskHandoff.title} ({pendingRiskHandoff.primaryRisk.ruleCode})
+                </p>
+                <p className="text-amber-800/90 dark:text-amber-300/90 mt-0.5">
+                  {isTe ? pendingRiskHandoff.causeTe : pendingRiskHandoff.cause}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {active !== 'Finance Advisor' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setActive('Finance Advisor')}
+                  className="h-7 text-xs border-amber-500/40 text-amber-900 dark:text-amber-200 hover:bg-amber-500/20"
+                >
+                  {isTe ? 'ఫైనాన్స్ అడ్వైజర్ తెరవండి' : 'Open Finance Advisor'}
+                </Button>
+              )}
+              <button
+                type="button"
+                onClick={dismissRiskHandoff}
+                aria-label="Dismiss risk alert"
+                className="p-1 rounded-md text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Main Content Area */}
         <div className="flex-1">

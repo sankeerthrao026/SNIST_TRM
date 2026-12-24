@@ -338,9 +338,15 @@ export function calculateCreditReadiness(
   const expenseDisciplineWeightedPoints = Number((expenseResult.score * expenseDisciplineWeight).toFixed(1));
 
   const rawOverall = loggingResult.score * loggingWeight + profitResult.score * profitWeight + expenseResult.score * expenseDisciplineWeight;
-  const overallScore = Math.min(100, Math.max(0, Math.round(rawOverall)));
+  let overallScore = Math.min(100, Math.max(0, Math.round(rawOverall)));
 
-  // CIBIL-equivalent scale (300 to 900)
+  const entryCount = entries?.length ?? 0;
+  const insufficientHistory = entryCount < 4 || loggingResult.daysLoggedCount < 3;
+  if (insufficientHistory) {
+    overallScore = Math.min(overallScore, 55);
+  }
+
+  // Internal readiness scale (300 to 900)
   const cibilEquivalent = Math.round(300 + (overallScore / 100) * 600);
 
   // Grade classification
@@ -349,7 +355,12 @@ export function calculateCreditReadiness(
   let summary = 'Steady business performance suitable for priority rural credit appraisal.';
   let summaryTe = 'ప్రాధాన్యతా గ్రామీణ రుణ పరిశీలనకు అనువైన స్థిరమైన వ్యాపార పనితీరు.';
 
-  if (overallScore >= 80) {
+  if (insufficientHistory) {
+    grade = 'Grade C (Sub-Prime)';
+    gradeTe = 'గ్రేడ్ C (మెరుగుదల అవసరం)';
+    summary = `Insufficient logbook history (${entryCount} entries across ${loggingResult.daysLoggedCount} days). Log at least 4 transactions across 3+ days to unlock full credit readiness scoring.`;
+    summaryTe = `లాగ్‌బుక్ చరిత్ర తక్కువగా ఉంది (${loggingResult.daysLoggedCount} రోజుల్లో ${entryCount} నమోదులు). పూర్తి క్రెడిట్ స్కోర్ కోసం కనీసం 3+ రోజుల్లో 4 లావాదేవీలను నమోదు చేయండి.`;
+  } else if (overallScore >= 80) {
     grade = 'Grade A+ (Prime)';
     gradeTe = 'గ్రేడ్ A+ (ప్రైమ్ / అత్యుత్తమ అర్హత)';
     summary = 'Exemplary bookkeeping, high profit margins, and robust liquidity buffer. Eligible for fast-track sanctions.';
@@ -613,7 +624,7 @@ export function generateCreditReadinessCertificatePdf(
   doc.text(`${result.overallScore} / 100`, pageWidth / 2, 120, { align: 'center' });
 
   doc.setFontSize(9.5);
-  doc.text(`${result.grade}   |   Equivalent CIBIL Range: ~${result.cibilEquivalent}`, pageWidth / 2, 129, { align: 'center' });
+  doc.text(`${result.grade}   |   Readiness Score: ${result.overallScore} / 100`, pageWidth / 2, 129, { align: 'center' });
 
   // 6. Transparent 30/40/30 Component Table
   autoTable(doc, {

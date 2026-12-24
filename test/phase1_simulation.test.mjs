@@ -6,12 +6,63 @@
  */
 
 import { strict as assert } from 'node:assert';
-import { calculateFinancePlan, calculateMultiYearProjection } from '../lib/finance/engine.js';
-import { evaluateBusinessFeasibility } from '../lib/finance/feasibility.js';
-import { evaluateMissingInformation } from '../lib/finance/checklist.js';
-import { simulateScenario, runScenarioComparisonSuite, SCENARIO_PRESETS } from '../lib/finance/scenarios.js';
-import { evaluateFinancialRisks } from '../lib/risk/engine.js';
-import { generateUnifiedBusinessPlan } from '../lib/finance/plan.js';
+import fs from 'node:fs';
+import { registerHooks } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith('@/')) {
+      const candidate = path.resolve(repoRoot, specifier.slice(2));
+      const tsPath = fs.existsSync(candidate + '.ts') ? candidate + '.ts' : candidate;
+      return { url: pathToFileURL(tsPath).href, shortCircuit: true };
+    }
+    if ((specifier.startsWith('./') || specifier.startsWith('../')) && context.parentURL) {
+      const parentDir = path.dirname(fileURLToPath(context.parentURL));
+      if (specifier.endsWith('.js')) {
+        const tsCandidate = path.resolve(parentDir, specifier.slice(0, -3) + '.ts');
+        if (fs.existsSync(tsCandidate)) {
+          return { url: pathToFileURL(tsCandidate).href, shortCircuit: true };
+        }
+      } else if (!path.extname(specifier)) {
+        const tsCandidate = path.resolve(parentDir, specifier + '.ts');
+        if (fs.existsSync(tsCandidate)) {
+          return { url: pathToFileURL(tsCandidate).href, shortCircuit: true };
+        }
+      }
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url.startsWith('file:') && url.endsWith('.ts')) {
+      const filePath = fileURLToPath(url);
+      if (filePath.startsWith(repoRoot)) {
+        const source = fs.readFileSync(filePath, 'utf8');
+        const { outputText } = ts.transpileModule(source, {
+          fileName: filePath,
+          compilerOptions: {
+            module: ts.ModuleKind.ESNext,
+            target: ts.ScriptTarget.ES2022,
+            esModuleInterop: true,
+          },
+        });
+        return { format: 'module', source: outputText, shortCircuit: true };
+      }
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const { calculateFinancePlan, calculateMultiYearProjection } = await import('../lib/finance/engine.ts');
+const { evaluateBusinessFeasibility } = await import('../lib/finance/feasibility.ts');
+const { evaluateMissingInformation } = await import('../lib/finance/checklist.ts');
+const { simulateScenario, runScenarioComparisonSuite, SCENARIO_PRESETS } = await import('../lib/finance/scenarios.ts');
+const { evaluateFinancialRisks } = await import('../lib/risk/engine.ts');
+const { generateUnifiedBusinessPlan } = await import('../lib/finance/plan.ts');
 
 let totalTests = 0;
 let passedTests = 0;
@@ -90,9 +141,11 @@ runTest('CHK_01: Identifies complete inputs and calculates 100% completion', () 
     location: 'Warangal',
     marginCapital: 100000,
     projectCost: 1000000,
+    monthlyRevenueEstimate: 120000,
     targetUnits: 10,
     hasMachineryQuotation: true,
     hasLandOrLeaseAgreement: true,
+    hasUdyamRegistration: true,
   });
   assert.equal(res.isComplete, true);
   assert.equal(res.missingRequiredCount, 0);

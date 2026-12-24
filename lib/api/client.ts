@@ -70,6 +70,7 @@ export interface RiskAnalysisRequest {
   totalIncome: number;
   totalExpenses: number;
   netCashFlow: number;
+  currentPeriodNetCashFlow?: number;
   previousNetCashFlow?: number;
 }
 
@@ -181,7 +182,8 @@ export interface ApiResult<T> {
 export function getApiBaseUrl(): string {
   const envUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
   if (envUrl && envUrl.trim()) {
-    return envUrl.trim().replace(/\/+$/, '');
+    const normalized = envUrl.trim().replace(/\/+$/, '');
+    return normalized.endsWith('/api') ? normalized : `${normalized}/api`;
   }
   if (typeof window !== 'undefined') {
     return `${window.location.protocol}//${window.location.hostname}:8000/api`;
@@ -287,6 +289,8 @@ export const apiClient = {
       totalIncome?: number;
       totalExpenses?: number;
       entryCount?: number;
+      daysLoggedCount?: number;
+      availableCash?: number;
       hasDownwardTrend?: boolean;
     }
   ): Promise<ApiResult<FinancialHealthResponse>> => {
@@ -296,6 +300,8 @@ export const apiClient = {
       if (params.totalIncome !== undefined) q.set('totalIncome', params.totalIncome.toString());
       if (params.totalExpenses !== undefined) q.set('totalExpenses', params.totalExpenses.toString());
       if (params.entryCount !== undefined) q.set('entryCount', params.entryCount.toString());
+      if (params.daysLoggedCount !== undefined) q.set('daysLoggedCount', params.daysLoggedCount.toString());
+      if (params.availableCash !== undefined) q.set('availableCash', params.availableCash.toString());
       if (params.hasDownwardTrend !== undefined) q.set('hasDownwardTrend', params.hasDownwardTrend.toString());
       const qs = q.toString();
       if (qs) endpoint += `?${qs}`;

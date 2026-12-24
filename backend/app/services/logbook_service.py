@@ -1,140 +1,76 @@
+import datetime
 import time
 import uuid
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional, Tuple
 from app.models.schemas import LogbookEntry, LogbookCreate, LogbookUpdate
 from app.services.firestore_service import firestore_service
 
-INITIAL_DEMO_ENTRIES = [
-    {
-        "id": "demo-exp-6",
-        "date": "24 Sep 2026",
-        "amount": 2000.0,
-        "type": "expense",
-        "category": "Transport",
-        "note": "Transport and delivery expenses",
-        "tags": ["#transport", "#delivery"],
-        "timestamp": 1789725600000,
-    },
-    {
-        "id": "demo-inc-6",
-        "date": "22 Sep 2026",
-        "amount": 6000.0,
-        "type": "income",
-        "category": "Sales",
-        "note": "Retail morning milk delivery",
-        "tags": ["#morning_batch", "#retail"],
-        "timestamp": 1789552800000,
-    },
-    {
-        "id": "demo-exp-5",
-        "date": "20 Sep 2026",
-        "amount": 2000.0,
-        "type": "expense",
-        "category": "Equipment Maintenance",
-        "note": "Dairy equipment maintenance",
-        "tags": ["#maintenance", "#equipment"],
-        "timestamp": 1789380000000,
-    },
-    {
-        "id": "demo-inc-5",
-        "date": "18 Sep 2026",
-        "amount": 7500.0,
-        "type": "income",
-        "category": "Sales",
-        "note": "Bulk milk supply",
-        "tags": ["#bulk_supply", "#dairy"],
-        "timestamp": 1789207200000,
-    },
-    {
-        "id": "demo-exp-4",
-        "date": "16 Sep 2026",
-        "amount": 1200.0,
-        "type": "expense",
-        "category": "Rent & Power",
-        "note": "Electricity and water",
-        "tags": ["#utilities", "#electricity"],
-        "timestamp": 1789034400000,
-    },
-    {
-        "id": "demo-inc-4",
-        "date": "14 Sep 2026",
-        "amount": 8700.0,
-        "type": "income",
-        "category": "Cooperative Payout",
-        "note": "Weekly cooperative milk payment",
-        "tags": ["#cooperative", "#weekly_payout"],
-        "timestamp": 1788861600000,
-    },
-    {
-        "id": "demo-exp-3",
-        "date": "12 Sep 2026",
-        "amount": 2800.0,
-        "type": "expense",
-        "category": "Feed / Supplies",
-        "note": "Fodder purchase",
-        "tags": ["#fodder", "#green_feed"],
-        "timestamp": 1788688800000,
-    },
-    {
-        "id": "demo-inc-3",
-        "date": "10 Sep 2026",
-        "amount": 9800.0,
-        "type": "income",
-        "category": "Cooperative Payout",
-        "note": "Cooperative bulk milk supply",
-        "tags": ["#bulk_deal", "#cooperative"],
-        "timestamp": 1788516000000,
-    },
-    {
-        "id": "demo-exp-2",
-        "date": "08 Sep 2026",
-        "amount": 1500.0,
-        "type": "expense",
-        "category": "Healthcare / Veterinary",
-        "note": "Veterinary visit and medicines",
-        "tags": ["#veterinary", "#healthcare"],
-        "timestamp": 1788343200000,
-    },
-    {
-        "id": "demo-inc-2",
-        "date": "06 Sep 2026",
-        "amount": 5200.0,
-        "type": "income",
-        "category": "Sales",
-        "note": "Local milk sales",
-        "tags": ["#retail", "#local_sales"],
-        "timestamp": 1788170400000,
-    },
-    {
-        "id": "demo-exp-1",
-        "date": "03 Sep 2026",
-        "amount": 3200.0,
-        "type": "expense",
-        "category": "Feed / Supplies",
-        "note": "Cattle feed and mineral mix",
-        "tags": ["#feed", "#supplies"],
-        "timestamp": 1787911200000,
-    },
-    {
-        "id": "demo-inc-1",
-        "date": "02 Sep 2026",
-        "amount": 8500.0,
-        "type": "income",
-        "category": "Cooperative Payout",
-        "note": "Weekly cooperative milk payment",
-        "tags": ["#cooperative", "#milk_supply"],
-        "timestamp": 1787824800000,
-    },
-]
+
+def _relative_entry_date(days_ago: int) -> tuple[str, int]:
+    dt = datetime.datetime.now() - datetime.timedelta(days=days_ago)
+    return dt.strftime("%d %b %Y"), int(dt.timestamp() * 1000)
+
+
+def build_initial_demo_entries() -> List[Dict[str, Any]]:
+    def mk(entry_id: str, days_ago: int, amount: float, entry_type: str, category: str, note: str, tags: List[str]) -> Dict[str, Any]:
+        date_str, ts_ms = _relative_entry_date(days_ago)
+        return {
+            "id": entry_id,
+            "date": date_str,
+            "amount": amount,
+            "type": entry_type,
+            "category": category,
+            "note": note,
+            "tags": tags,
+            "timestamp": ts_ms,
+        }
+
+    return [
+        # Current 30-day period (2 to 26 days ago): ₹45,700 income, ₹12,700 expenses (net ₹33,000)
+        mk("demo-exp-6", 2, 2000.0, "expense", "Transport", "Transport and delivery expenses", ["#transport", "#delivery"]),
+        mk("demo-inc-6", 4, 6000.0, "income", "Sales", "Retail morning milk delivery", ["#morning_batch", "#retail"]),
+        mk("demo-exp-5", 6, 2000.0, "expense", "Equipment Maintenance", "Dairy equipment maintenance", ["#maintenance", "#equipment"]),
+        mk("demo-inc-5", 9, 7500.0, "income", "Sales", "Bulk milk supply", ["#bulk_supply", "#dairy"]),
+        mk("demo-exp-4", 11, 1200.0, "expense", "Rent & Power", "Electricity and water", ["#utilities", "#electricity"]),
+        mk("demo-inc-4", 14, 8700.0, "income", "Cooperative Payout", "Weekly cooperative milk payment", ["#cooperative", "#weekly_payout"]),
+        mk("demo-exp-3", 16, 2800.0, "expense", "Feed / Supplies", "Fodder purchase", ["#fodder", "#green_feed"]),
+        mk("demo-inc-3", 19, 9800.0, "income", "Cooperative Payout", "Cooperative bulk milk supply", ["#bulk_deal", "#cooperative"]),
+        mk("demo-exp-2", 21, 1500.0, "expense", "Healthcare / Veterinary", "Veterinary visit and medicines", ["#veterinary", "#healthcare"]),
+        mk("demo-inc-2", 23, 5200.0, "income", "Sales", "Local milk sales", ["#retail", "#local_sales"]),
+        mk("demo-exp-1", 25, 3200.0, "expense", "Feed / Supplies", "Cattle feed and mineral mix", ["#feed", "#supplies"]),
+        mk("demo-inc-1", 26, 8500.0, "income", "Cooperative Payout", "Weekly cooperative milk payment", ["#cooperative", "#milk_supply"]),
+        # Previous 30-day period (32 to 56 days ago): ₹42,000 income, ₹12,000 expenses (net ₹30,000)
+        mk("demo-prev-exp-4", 32, 2500.0, "expense", "Transport", "Previous cycle milk transport & chilling", ["#transport", "#chilling"]),
+        mk("demo-prev-inc-4", 35, 11000.0, "income", "Cooperative Payout", "Previous cycle cooperative milk settlement", ["#cooperative", "#settlement"]),
+        mk("demo-prev-exp-3", 39, 3500.0, "expense", "Feed / Supplies", "Previous cycle dry fodder & mineral supplement", ["#fodder", "#feed"]),
+        mk("demo-prev-inc-3", 42, 10500.0, "income", "Sales", "Previous cycle bulk dairy & sweet shop supply", ["#bulk_supply", "#dairy"]),
+        mk("demo-prev-exp-2", 46, 2200.0, "expense", "Healthcare / Veterinary", "Previous cycle routine cattle checkup & tonic", ["#veterinary", "#healthcare"]),
+        mk("demo-prev-inc-2", 49, 10500.0, "income", "Cooperative Payout", "Previous cycle cooperative milk payout", ["#cooperative", "#weekly_payout"]),
+        mk("demo-prev-exp-1", 53, 3800.0, "expense", "Feed / Supplies", "Previous cycle cattle feed stock", ["#feed", "#supplies"]),
+        mk("demo-prev-inc-1", 56, 10000.0, "income", "Sales", "Previous cycle local retail milk route", ["#retail", "#local_sales"]),
+    ]
+
+
+INITIAL_DEMO_ENTRIES = build_initial_demo_entries()
+
 
 class LogbookService:
     def get_entries(self, user_id: str) -> List[LogbookEntry]:
         raw_entries = firestore_service.get_user_logbook(user_id)
-        if not raw_entries and ("anita" in user_id.lower() or user_id == "demo-user"):
-            # Seed default demo entries for Anita Sharma evaluation persona
-            for item in INITIAL_DEMO_ENTRIES:
-                firestore_service.save_user_logbook_entry(user_id, item)
-            raw_entries = INITIAL_DEMO_ENTRIES
+        is_anita_demo = "anita" in user_id.lower() or user_id == "demo-user"
+        if is_anita_demo:
+            now_ms = int(time.time() * 1000)
+            thirty_days_ago_ms = now_ms - 30 * 24 * 3600 * 1000
+            has_recent = bool(raw_entries) and any(
+                thirty_days_ago_ms <= int(e.get("timestamp", 0) or 0) <= now_ms + 24 * 3600 * 1000
+                for e in raw_entries
+            )
+            if not raw_entries or not has_recent:
+                # Seed/refresh default demo entries for Anita Sharma evaluation persona
+                fresh_entries = build_initial_demo_entries()
+                for item in fresh_entries:
+                    firestore_service.save_user_logbook_entry(user_id, item)
+                raw_entries = fresh_entries
 
         return [LogbookEntry(**e) for e in raw_entries]
 
@@ -196,5 +132,57 @@ class LogbookService:
             "netCashFlow": net_cash_flow,
             "expenseRatio": round(expense_ratio, 3),
         }
+
+    def _resolve_entry_timestamp_ms(self, entry: LogbookEntry) -> int:
+        ts = getattr(entry, "timestamp", 0) or 0
+        if isinstance(ts, (int, float)) and ts > 0:
+            return int(ts)
+        date_str = (getattr(entry, "date", "") or "").strip()
+        for fmt in ("%d %b %Y", "%Y-%m-%d"):
+            try:
+                dt = datetime.datetime.strptime(date_str, fmt)
+                return int(dt.timestamp() * 1000)
+            except ValueError:
+                continue
+        return 0
+
+    def calculate_period_net_cash_flows(
+        self, entries: List[LogbookEntry], now_ms: Optional[int] = None
+    ) -> Tuple[float, Optional[float]]:
+        """
+        Compute current 30-day (days 0–30 ago) and previous 30-day (days 31–60 ago)
+        net cash flows. Returns None for previous period when there is no history.
+        """
+        day_ms = 24 * 3600 * 1000
+        ref_ms = now_ms if now_ms is not None else int(time.time() * 1000)
+        thirty_days_ago_ms = ref_ms - 30 * day_ms
+        sixty_days_ago_ms = ref_ms - 60 * day_ms
+        upper_bound_ms = ref_ms + day_ms
+
+        curr_inc = 0.0
+        curr_exp = 0.0
+        prev_inc = 0.0
+        prev_exp = 0.0
+        prev_count = 0
+
+        for e in entries:
+            ts = self._resolve_entry_timestamp_ms(e)
+            if ts <= 0:
+                continue
+            if thirty_days_ago_ms <= ts <= upper_bound_ms:
+                if e.type == "income":
+                    curr_inc += e.amount
+                elif e.type == "expense":
+                    curr_exp += e.amount
+            elif sixty_days_ago_ms <= ts < thirty_days_ago_ms:
+                prev_count += 1
+                if e.type == "income":
+                    prev_inc += e.amount
+                elif e.type == "expense":
+                    prev_exp += e.amount
+
+        current_period_net = curr_inc - curr_exp
+        previous_period_net = (prev_inc - prev_exp) if prev_count > 0 else None
+        return current_period_net, previous_period_net
 
 logbook_service = LogbookService()

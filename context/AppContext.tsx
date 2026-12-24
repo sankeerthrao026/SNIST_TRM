@@ -12,7 +12,13 @@ import {
   calculateCreditReadiness,
   CreditReadinessResult,
 } from '@/lib/finance/credit-score';
-import { evaluateFinancialRisks, DetectedRisk } from '@/lib/risk/engine';
+import {
+  evaluateFinancialRisks,
+  DetectedRisk,
+  computePeriodCashFlows,
+  buildRiskAdvisorHandoff,
+  RiskHandoffPayload,
+} from '@/lib/risk/engine';
 import {
   LogbookEntry,
   fetchLogbookEntries,
@@ -107,6 +113,8 @@ export interface AppContextType {
   healthScore: FinancialHealthScoreResult;
   creditReadiness: CreditReadinessResult;
   detectedRisks: DetectedRisk[];
+  pendingRiskHandoff: RiskHandoffPayload | null;
+  dismissRiskHandoff: () => void;
   dictionary: ReturnType<typeof getDictionary>;
 
   // Backend Connection Mode (FastAPI vs Local Fallback)
@@ -206,6 +214,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [khataEntries, setKhataEntries] = useState<KhataEntry[]>([]);
   const [profileStatus, setProfileStatus] = useState<ProfileStatus>('LOADING');
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [pendingRiskHandoff, setPendingRiskHandoff] = useState<RiskHandoffPayload | null>(null);
+  const dismissRiskHandoff = useCallback(() => setPendingRiskHandoff(null), []);
 
   // Initialize and load saved state whenever user or userId changes
   const loadUserData = useCallback(async () => {
@@ -440,6 +450,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addNewEntry = async (entry: Omit<LogbookEntry, 'id' | 'timestamp'>) => {
     setSyncStatus('syncing');
+
+    const beforePeriod = computePeriodCashFlows(entries);
+    const beforeRisks = evaluateFinancialRisks({
+      hasActiveLoan: profile.hasActiveLoan,
+      simulatingSecondLoan: profile.simulatingSecondLoan,
+      totalIncome,
+      totalExpenses,
+      netCashFlow,
+      currentPeriodNetCashFlow: beforePeriod.currentPeriodNetCashFlow,
+      previousNetCashFlow: beforePeriod.previousNetCashFlow,
+    });
+
     const newEntry = await addLogbookEntry(
       {
         ...entry,
@@ -447,8 +469,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
       userId
     );
-    setEntries((prev) => [newEntry, ...prev]);
+
+    const updatedEntries = [newEntry, ...entries];
+    setEntries(updatedEntries);
     setSyncStatus('synced');
+
+    let nextIncome = totalIncome;
+    let nextExpenses = totalExpenses;
+    if (newEntry.type === 'income') nextIncome += newEntry.amount;
+    if (newEntry.type === 'expense') nextExpenses += newEntry.amount;
+    const nextNet = nextIncome - nextExpenses;
+
+    const afterPeriod = computePeriodCashFlows(updatedEntries);
+    const afterRisks = evaluateFinancialRisks({
+      hasActiveLoan: profile.hasActiveLoan,
+      simulatingSecondLoan: profile.simulatingSecondLoan,
+      totalIncome: nextIncome,
+      totalExpenses: nextExpenses,
+      netCashFlow: nextNet,
+      currentPeriodNetCashFlow: afterPeriod.currentPeriodNetCashFlow,
+      previousNetCashFlow: afterPeriod.previousNetCashFlow,
+    });
+
+    const newlyTriggered = afterRisks.filter(
+      (r) => !beforeRisks.some((b) => b.ruleCode === r.ruleCode)
+    );
+
+    if (newlyTriggered.length > 0) {
+      setPendingRiskHandoff(
+        buildRiskAdvisorHandoff(
+          newlyTriggered,
+          {
+            amount: newEntry.amount,
+            type: newEntry.type,
+            category: newEntry.category,
+            note: newEntry.note,
+            date: newEntry.date,
+          },
+          {
+            currentPeriodNetCashFlow: afterPeriod.currentPeriodNetCashFlow,
+            previousNetCashFlow: afterPeriod.previousNetCashFlow,
+            totalIncome: nextIncome,
+            totalExpenses: nextExpenses,
+            netCashFlow: nextNet,
+          }
+        )
+      );
+    }
   };
 
   const removeEntry = async (id: string) => {
@@ -652,6 +719,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [localCreditReadiness]);
 
+  const periodCashFlows = useMemo(() => computePeriodCashFlows(entries), [entries]);
+
   const localDetectedRisks = useMemo(() => {
     return evaluateFinancialRisks({
       hasActiveLoan: profile.hasActiveLoan,
@@ -659,9 +728,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       totalIncome,
       totalExpenses,
       netCashFlow,
-      previousNetCashFlow: 35000,
+      currentPeriodNetCashFlow: periodCashFlows.currentPeriodNetCashFlow,
+      previousNetCashFlow: periodCashFlows.previousNetCashFlow,
     });
-  }, [profile.hasActiveLoan, profile.simulatingSecondLoan, totalIncome, totalExpenses, netCashFlow]);
+  }, [
+    profile.hasActiveLoan,
+    profile.simulatingSecondLoan,
+    totalIncome,
+    totalExpenses,
+    netCashFlow,
+    periodCashFlows.currentPeriodNetCashFlow,
+    periodCashFlows.previousNetCashFlow,
+  ]);
 
   // Active States: Source of truth defaults to local fallback on mount, then updates from FastAPI backend
   const [finance, setFinance] = useState<FinanceAnalysisResult>(localFinance);
@@ -684,6 +762,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Asynchronously query FastAPI backend
   const refreshBackendData = useCallback(async () => {
+    if (!user || profileStatus === 'LOADING' || profile.marginCapital <= 0) {
+      return;
+    }
     setBackendLoading(true);
     try {
       // 1. Finance calculation
@@ -696,14 +777,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         totalIncome,
         totalExpenses,
         netCashFlow,
-        previousNetCashFlow: 35000,
+        currentPeriodNetCashFlow: periodCashFlows.currentPeriodNetCashFlow,
+        previousNetCashFlow: periodCashFlows.previousNetCashFlow,
       });
 
       // 3. Health score
+      const liquidBuffer = Math.round(localFinance.projectCost * 0.10);
+      const availableCash = Math.max(0, netCashFlow) + liquidBuffer;
       const healthPromise = apiClient.getHealthScore(userId, {
         totalIncome,
         totalExpenses,
         entryCount: entries.length,
+        daysLoggedCount: localCreditReadiness.components.daysLoggedCount,
+        availableCash,
         hasDownwardTrend: netCashFlow < 15000 && totalIncome > 0,
       });
 
@@ -777,12 +863,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setBackendLoading(false);
     }
   }, [
+    user,
+    profileStatus,
     profile.marginCapital,
     profile.hasActiveLoan,
     profile.simulatingSecondLoan,
     totalIncome,
     totalExpenses,
     netCashFlow,
+    periodCashFlows.currentPeriodNetCashFlow,
+    periodCashFlows.previousNetCashFlow,
     entries.length,
     userId,
     localFinance,
@@ -793,6 +883,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Fetch from FastAPI backend whenever calculation inputs change
   useEffect(() => {
+    if (!user || profileStatus === 'LOADING' || profile.marginCapital <= 0) {
+      return;
+    }
     let isSubscribed = true;
     refreshBackendData();
 
@@ -816,7 +909,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isSubscribed = false;
       clearInterval(interval);
     };
-  }, [refreshBackendData, backendMode]);
+  }, [refreshBackendData, backendMode, user, profileStatus, profile.marginCapital]);
 
   const dictionary = useMemo(() => getDictionary(language), [language]);
 
@@ -867,6 +960,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         healthScore,
         creditReadiness: localCreditReadiness,
         detectedRisks,
+        pendingRiskHandoff,
+        dismissRiskHandoff,
         dictionary,
         backendMode,
         isBackendOnline: backendMode === 'backend',
