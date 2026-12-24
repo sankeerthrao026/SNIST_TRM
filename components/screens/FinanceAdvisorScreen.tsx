@@ -98,6 +98,62 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   } = useApp();
   const t = dictionary.finance;
   const isTe = language === 'te';
+  const isHi = language === 'hi';
+  const schemeDisplayName = isTe && activeScheme.schemeNameTe ? activeScheme.schemeNameTe : activeScheme.schemeName;
+
+  const welcomeMessageText = useMemo(() => {
+    const businessLabel = profile.businessName || profile.category;
+    if (isTe) {
+      return (
+        `నమస్కారం ${profile.name || 'వ్యాపారవేత్త'} గారు! ${profile.location} లోని మీ ${businessLabel} వ్యాపారం కోసం ` +
+        `**${schemeDisplayName}** (${activeScheme.interestRateAnnual}% వార్షిక వడ్డీ, ${activeScheme.tenureYears} సం. / ${activeScheme.tenureMonths} నెలలు) ` +
+        `కింద మీ వ్యక్తిగతీకరించిన ఆర్థిక ప్రణాళిక సిద్ధంగా ఉంది.\n\n` +
+        `• **మొత్తం ప్రాజెక్ట్ వ్యయం:** ${formatINR(finance.projectCost)}\n` +
+        `• **స్వంత వాటా / మార్జిన్ (${finance.marginPercentage}%):** ${formatINR(requiredMargin)}\n` +
+        `• **అర్హత గల రుణం (${finance.loanPercentage}%):** ${formatINR(finance.loanAmount)}\n` +
+        `• **త్రైమాసిక EMI:** ${formatINR(finance.quarterlyEmi)}\n\n` +
+        `${schemeDisplayName} అర్హత, సబ్సిడీలు, మారటోరియం లేదా వర్కింగ్ క్యాపిటల్ గురించి ఏదైనా అడగండి.`
+      );
+    }
+    if (isHi) {
+      return (
+        `नमस्ते ${profile.name || 'उद्यमी'} जी! ${profile.location} में आपके ${businessLabel} व्यवसाय के लिए ` +
+        `**${schemeDisplayName}** (${activeScheme.interestRateAnnual}% वार्षिक ब्याज, ${activeScheme.tenureYears} वर्ष / ${activeScheme.tenureMonths} माह) ` +
+        `के तहत आपकी व्यक्तिगत वित्तीय योजना तैयार है।\n\n` +
+        `• **कुल प्रोजेक्ट लागत:** ${formatINR(finance.projectCost)}\n` +
+        `• **स्वयं की पूंजी / मार्जिन (${finance.marginPercentage}%):** ${formatINR(requiredMargin)}\n` +
+        `• **पात्र ऋण राशि (${finance.loanPercentage}%):** ${formatINR(finance.loanAmount)}\n` +
+        `• **त्रैमासिक EMI:** ${formatINR(finance.quarterlyEmi)}\n\n` +
+        `${schemeDisplayName} की पात्रता, सब्सिडी, मोराटोरियम या कार्यशील पूंजी के बारे में कुछ भी पूछें।`
+      );
+    }
+    return (
+      `Welcome ${profile.name || 'Entrepreneur'}! Your personalized financial plan for ${businessLabel} in ${profile.location} ` +
+      `is structured under **${schemeDisplayName}** (${activeScheme.interestRateAnnual}% p.a., ${activeScheme.tenureYears} yrs / ${activeScheme.tenureMonths} months).\n\n` +
+      `• **Project Outlay:** ${formatINR(finance.projectCost)}\n` +
+      `• **Promoter Margin (${finance.marginPercentage}%):** ${formatINR(requiredMargin)}\n` +
+      `• **Eligible Loan (${finance.loanPercentage}%):** ${formatINR(finance.loanAmount)}\n` +
+      `• **Quarterly EMI:** ${formatINR(finance.quarterlyEmi)}\n\n` +
+      `Ask me about ${schemeDisplayName} eligibility, subsidies, seasonal moratoriums, or working capital.`
+    );
+  }, [
+    isTe,
+    isHi,
+    profile.name,
+    profile.businessName,
+    profile.category,
+    profile.location,
+    schemeDisplayName,
+    activeScheme.interestRateAnnual,
+    activeScheme.tenureYears,
+    activeScheme.tenureMonths,
+    finance.projectCost,
+    finance.marginPercentage,
+    finance.loanPercentage,
+    finance.loanAmount,
+    finance.quarterlyEmi,
+    requiredMargin,
+  ]);
 
   // Secondary deep-dive tabs (Bug #5)
   const [deepDiveTab, setDeepDiveTab] = useState<'amortization' | 'working_capital' | 'moratorium'>('amortization');
@@ -158,7 +214,14 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   const handleNewConversation = () => {
     const newId = `conv-fin-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
     setActiveConversationId(newId);
-    setMessages([]);
+    setMessages([
+      {
+        id: 'init-advisor-welcome',
+        role: 'assistant',
+        content: welcomeMessageText,
+        timestamp: formatTime(),
+      },
+    ]);
   };
 
   const handleSelectConversation = async (convId: string) => {
@@ -189,6 +252,24 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
       stopActiveSpeechRecognition();
     };
   }, []);
+
+  // Keep the initial welcome message synced with activeScheme, language, and profile
+  // as long as the user hasn't sent a custom chat message yet.
+  useEffect(() => {
+    setMessages((prev) => {
+      if (prev.some((m) => m.role === 'user')) return prev;
+      const nonWelcome = prev.filter((m) => m.id !== 'init-advisor-welcome');
+      return [
+        {
+          id: 'init-advisor-welcome',
+          role: 'assistant',
+          content: welcomeMessageText,
+          timestamp: formatTime(),
+        },
+        ...nonWelcome,
+      ];
+    });
+  }, [welcomeMessageText]);
 
   // Schedule table toggle
   const [showFullSchedule, setShowFullSchedule] = useState(false);
@@ -242,18 +323,6 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
       if (res.ok) {
         const data: FinanceAdviceResponse = await res.json();
         setAdviceData(data);
-
-        // If this is the initial greeting load, initialize message list
-        if (!queryText && messages.length === 0) {
-          setMessages([
-            {
-              id: `init-advisor-${Date.now()}`,
-              role: 'assistant',
-              content: data.reply,
-              timestamp: formatTime(),
-            },
-          ]);
-        }
       }
     } catch (err) {
       console.error('Failed to load finance advice:', err);
@@ -529,13 +598,20 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   // Suggested follow-up prompt pills
   const SUGGESTED_QUESTIONS = isTe
     ? [
-        'ఈ పథకం నాకు ఎందుకు ఉత్తమమైనది?',
+        `${schemeDisplayName} నాకు ఎందుకు ఉత్తమమైనది?`,
         'పాడి పరిశ్రమకు వేసవి మారటోరియం ఎలా లభిస్తుంది?',
         'వర్కింగ్ క్యాపిటల్ మరియు మిషన్ల ఖర్చుల విభజన ఏమిటి?',
         'బ్యాంకు రుణం కోసం ఏ డాక్యుమెంట్లు అవసరం?',
       ]
+    : isHi
+    ? [
+        `मेरे लिए ${schemeDisplayName} क्यों अनुशंसित है?`,
+        'क्या मुझे मंदी के महीनों में मौसमी मोराटोरियम मिल सकता है?',
+        'कार्यशील पूंजी और मशीनरी खर्च का विभाजन क्या है?',
+        'बैंक ऋण स्वीकृति के लिए कौन से दस्तावेज़ चाहिए?',
+      ]
     : [
-        'Why is Stand-Up India / PMEGP recommended for me?',
+        `Why is ${schemeDisplayName} recommended for me?`,
         'Can I get a seasonal moratorium during lean months?',
         'Why do lenders care about working capital vs. capex split?',
         'What documents will the bank require for approval?',
