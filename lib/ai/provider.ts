@@ -122,7 +122,7 @@ async function callLlmService(
   system: string,
   userPrompt: string
 ): Promise<{ text: string; provider: string }> {
-  const hasLlm = Boolean(process.env.OPENAI_API_KEY || process.env.NVIDIA_API_KEY);
+  const hasLlm = Boolean(process.env.OPENAI_API_KEY || process.env.NVIDIA_API_KEY || process.env.GEMINI_API_KEY);
   if (hasLlm) {
     try {
       const res = await callGeminiApi({
@@ -132,7 +132,8 @@ async function callLlmService(
       });
 
       if (res.success && res.text) {
-        return { text: res.text, provider: 'Live Advisory Engine' };
+        const providerTag = res.model ? `Live AI (${res.model})` : 'Live AI';
+        return { text: res.text, provider: providerTag };
       }
 
       console.warn(
@@ -143,7 +144,7 @@ async function callLlmService(
     }
   }
 
-  return { text: '', provider: 'grounded-local-fallback' };
+  return { text: '', provider: 'Offline rules' };
 }
 
 export function cleanForEnglish(text: string): string {
@@ -872,7 +873,7 @@ function synthesizeGroundedLocalAdvisor(
       `APMC Mandi Benchmarks: ${catName}`,
       'NBCFDC Micro-Enterprise Standards',
     ],
-    providerUsed: 'grounded-local-fallback',
+    providerUsed: 'Offline rules (Grounded Local)',
   };
 }
 
@@ -1060,7 +1061,7 @@ Return pure JSON with keys:
 
   const response = await callLlmService(system, userPrompt);
 
-  if (response.provider !== 'grounded-local-fallback' && response.text) {
+  if (response.provider !== 'Offline rules' && response.text) {
     try {
       const jsonMatch = response.text.match(/```(?:json)?([\s\S]*?)```/) || [null, response.text];
       const rawJson = (jsonMatch[1] || response.text).trim();
@@ -1148,7 +1149,7 @@ Metrics: ${JSON.stringify(risk.metrics)}`;
 
   const response = await callLlmService(system, userPrompt);
 
-  if (response.provider !== 'grounded-local-fallback' && response.text) {
+  if (response.provider !== 'Offline rules' && response.text) {
     try {
       const jsonMatch = response.text.match(/```(?:json)?([\s\S]*?)```/) || [null, response.text];
       const parsed = JSON.parse((jsonMatch[1] || response.text).trim());
@@ -1175,7 +1176,7 @@ Metrics: ${JSON.stringify(risk.metrics)}`;
       cashFlowPreservationTip: isTe
         ? 'రోజువారీ నగదు నిల్వను కనీసం ₹5,000 తగినంతగా ఉండేలా చూసుకోండి.'
         : 'Maintain a minimum rolling buffer of 15 days of operating expenses.',
-      providerUsed: 'grounded-local-fallback',
+      providerUsed: 'Offline rules (Grounded Local)',
     };
   }
 
@@ -1192,7 +1193,7 @@ Metrics: ${JSON.stringify(risk.metrics)}`;
       cashFlowPreservationTip: isTe
         ? 'మొత్తం రుణ వాయిదాలు మీ నెలవారీ నికర లాభంలో 40% మించకూడదు.'
         : 'Total debt service should not exceed 40% of your average monthly net income.',
-      providerUsed: 'grounded-local-fallback',
+      providerUsed: 'Offline rules (Grounded Local)',
     };
   }
 
@@ -1208,7 +1209,7 @@ Metrics: ${JSON.stringify(risk.metrics)}`;
     cashFlowPreservationTip: isTe
       ? 'ఖర్చులను లాగ్‌బుక్‌లో ప్రతిరోజూ క్రమం తప్పకుండా నమోదు చేయండి.'
       : 'Maintain daily entry habits to catch expenditure leaks early.',
-    providerUsed: 'grounded-local-fallback',
+    providerUsed: 'Offline rules (Grounded Local)',
   };
 }
 
@@ -1283,7 +1284,7 @@ Market Summary: ${input.advisor.marketReach.headline}`;
 
   const response = await callLlmService(system, userPrompt);
 
-  if (response.provider !== 'grounded-local-fallback' && response.text) {
+  if (response.provider !== 'Offline rules' && response.text) {
     try {
       const jsonMatch = response.text.match(/```(?:json)?([\s\S]*?)```/) || [null, response.text];
       const parsed = JSON.parse((jsonMatch[1] || response.text).trim());
@@ -1329,6 +1330,6 @@ Market Summary: ${input.advisor.marketReach.headline}`;
       isTe ? 'స్థానిక సహకార మార్కెట్లతో ముందుగానే ఒప్పందాలు' : 'Formal off-take linkage with registered mandal cooperatives',
       isTe ? 'వారపు లాగ్‌బుక్ రికార్డులను ఖచ్చితంగా నిర్వహించడం' : 'Rigorous maintenance of digital logbook records for quarterly audits',
     ],
-    providerUsed: 'grounded-local-fallback',
+    providerUsed: 'Offline rules (Grounded Local)',
   };
 }

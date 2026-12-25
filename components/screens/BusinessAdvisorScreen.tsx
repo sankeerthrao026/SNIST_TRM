@@ -1203,12 +1203,24 @@ export function BusinessAdvisorScreen() {
                               <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
                                 RuralCred Business Advisor
                               </span>
-                              {turnData?.providerUsed && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-medium bg-muted px-2 py-0.5 rounded-full text-muted-foreground">
-                                  <Cpu className="size-2.5" />
-                                  {turnData.providerUsed}
-                                </span>
-                              )}
+                              {turnData?.providerUsed && (() => {
+                                const isLiveAi =
+                                  turnData.providerUsed.startsWith('Live AI') ||
+                                  turnData.providerUsed.includes('Live Advisory');
+                                return (
+                                  <span
+                                    className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                                      isLiveAi
+                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                                        : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'
+                                    }`}
+                                    title={turnData.providerUsed}
+                                  >
+                                    <Cpu className="size-2.5" />
+                                    {isLiveAi ? 'Live AI' : 'Offline rules'}
+                                  </span>
+                                );
+                              })()}
                               <span className="text-[10px] text-muted-foreground ml-auto">
                                 {msg.timestamp}
                               </span>

@@ -395,7 +395,7 @@ class RAGService:
                 ],
             ),
             sourcesUsed=sources_used,
-            providerUsed=f"ChromaDB Vector Store ({coll_name})",
+            providerUsed=f"Offline rules — ChromaDB Vector Store ({coll_name})",
         )
 
     def _generate_provenance_response(
@@ -498,7 +498,7 @@ class RAGService:
                 ],
             ),
             sourcesUsed=["CALCULATED_SOURCE: Deterministic Business Calculator", f"APMC Mandi Benchmark: {display_category}", "ChromaDB: ruralcred_knowledge"],
-            providerUsed="Deterministic Business Calculation Engine (CALCULATED_SOURCE)",
+            providerUsed="Offline rules — Deterministic Business Calculation Engine (CALCULATED_SOURCE)",
         )
 
     def _generate_forward_calc_response(
@@ -606,7 +606,7 @@ class RAGService:
                 ],
             ),
             sourcesUsed=["CALCULATED_SOURCE: Deterministic Business Calculator", f"APMC Mandi Benchmarks: {display_category}"],
-            providerUsed="Deterministic Business Calculation Engine (CALCULATED_SOURCE)",
+            providerUsed="Offline rules — Deterministic Business Calculation Engine (CALCULATED_SOURCE)",
         )
 
     def _generate_comparison_response(
@@ -713,7 +713,7 @@ class RAGService:
                 ],
             ),
             sourcesUsed=["CALCULATED_SOURCE: Deterministic Business Calculator", f"APMC Mandi Benchmarks: {display_category}"],
-            providerUsed="Deterministic Business Calculation Engine (CALCULATED_SOURCE)",
+            providerUsed="Offline rules — Deterministic Business Calculation Engine (CALCULATED_SOURCE)",
         )
 
     def _generate_translation_response(
@@ -801,7 +801,7 @@ class RAGService:
                 ],
             ),
             sourcesUsed=["CALCULATED_SOURCE: Deterministic Business Calculator", "APMC Mandi Benchmarks", "Telugu Localization Dictionary"],
-            providerUsed="RuralCred Bilingual Translation Engine",
+            providerUsed="Offline rules — RuralCred Bilingual Translation Engine",
         )
 
     def analyze_business_opportunity(self, req: AdvisorAnalyzeRequest) -> AdvisorAnalyzeResponse:
@@ -1074,7 +1074,7 @@ class RAGService:
 
         # 5. Call Gemini API with Query-Centric Domain-Guarded Prompting
         ai_data = None
-        provider_used = "chromadb-grounded-local"
+        provider_used = "Offline rules (ChromaDB Grounded)"
         t_gemini_start = time.time()
 
         if gemini_service.is_available():
@@ -1117,11 +1117,13 @@ class RAGService:
                 history=[{"role": m.role, "content": m.content} for m in req.history] if req.history else None,
             )
             if ai_data:
-                provider_used = f"{gemini_service.last_model_used} (ChromaDB RAG)" if gemini_service.last_model_used else "GPT (ChromaDB RAG)"
+                model_label = gemini_service.last_model_used or "LLM"
+                provider_used = f"Live AI ({model_label} • ChromaDB RAG)"
                 # Anti-Contamination Verification on LLM output
                 if has_cross_domain_contamination(ai_data.get("reply", ""), detected_domain, is_te):
                     print(f"[GUARD TRIGGERED] LLM reply contained cross-domain contamination for domain '{detected_domain}'. Using grounded domain fallback.")
                     ai_data = None
+                    provider_used = "Offline rules (ChromaDB Grounded)"
 
         t_gemini_ms = (time.time() - t_gemini_start) * 1000
 
@@ -1971,6 +1973,7 @@ class RAGService:
 
         # 11. General User Query (Strictly Grounded in retrieved evidence without generic boilerplate)
         elif user_query:
+            hub_list = ", ".join(commercial_hubs) if commercial_hubs else f"{district_name} Rural Belt"
             if is_te:
                 reply_text = (
                     f"{district_name} జిల్లాలో {category_name} వ్యాపార విశ్లేషణ:\n\n"

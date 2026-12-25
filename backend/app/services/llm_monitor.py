@@ -51,6 +51,25 @@ class LLMMonitorService:
             "lastErrorType": None,
             "lastLatencyMs": None,
         }
+        self.gemini = {
+            "providerName": "Google Gemini",
+            "model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            "isConfigured": bool(os.getenv("GEMINI_API_KEY")),
+            "status": "ONLINE" if bool(os.getenv("GEMINI_API_KEY")) else "UNKNOWN",
+            "requestCount": 0,
+            "successfulRequestCount": 0,
+            "failedRequestCount": 0,
+            "inputTokens": None,
+            "outputTokens": None,
+            "totalTokens": None,
+            "tokensAvailable": False,
+            "lastRequestAt": None,
+            "lastSuccessAt": None,
+            "lastErrorAt": None,
+            "lastErrorMessage": None,
+            "lastErrorType": None,
+            "lastLatencyMs": None,
+        }
         self.local_fallback = {
             "providerName": "Deterministic Grounded Engine",
             "model": "local-dataset-synthesizer",
@@ -78,9 +97,12 @@ class LLMMonitorService:
     def _update_config(self):
         self.primary["isConfigured"] = bool(os.getenv("OPENAI_API_KEY"))
         self.secondary["isConfigured"] = bool(os.getenv("NVIDIA_API_KEY"))
+        self.gemini["isConfigured"] = bool(os.getenv("GEMINI_API_KEY"))
         if not self.primary["isConfigured"] and self.secondary["isConfigured"]:
             self.active_tier = "secondary"
-        elif not self.primary["isConfigured"] and not self.secondary["isConfigured"]:
+        elif not self.primary["isConfigured"] and not self.secondary["isConfigured"] and self.gemini["isConfigured"]:
+            self.active_tier = "gemini"
+        elif not self.primary["isConfigured"] and not self.secondary["isConfigured"] and not self.gemini["isConfigured"]:
             self.active_tier = "local_fallback"
 
     def record_request_start(self, tier: str, model_name: Optional[str] = None):
@@ -129,6 +151,10 @@ class LLMMonitorService:
             self.fallback_active = False
             self.fallback_reason = None
             self.active_tier = "secondary"
+        elif tier == "gemini" and not self.primary["isConfigured"] and not self.secondary["isConfigured"]:
+            self.fallback_active = False
+            self.fallback_reason = None
+            self.active_tier = "gemini"
 
     def record_request_failure(
         self,
@@ -165,12 +191,12 @@ class LLMMonitorService:
 
     def get_snapshot(self) -> Dict[str, Any]:
         self._update_config()
-        total_req = self.primary["requestCount"] + self.secondary["requestCount"] + self.local_fallback["requestCount"]
-        total_success = self.primary["successfulRequestCount"] + self.secondary["successfulRequestCount"] + self.local_fallback["successfulRequestCount"]
-        total_failed = self.primary["failedRequestCount"] + self.secondary["failedRequestCount"] + self.local_fallback["failedRequestCount"]
+        total_req = self.primary["requestCount"] + self.secondary["requestCount"] + self.gemini["requestCount"] + self.local_fallback["requestCount"]
+        total_success = self.primary["successfulRequestCount"] + self.secondary["successfulRequestCount"] + self.gemini["successfulRequestCount"] + self.local_fallback["successfulRequestCount"]
+        total_failed = self.primary["failedRequestCount"] + self.secondary["failedRequestCount"] + self.gemini["failedRequestCount"] + self.local_fallback["failedRequestCount"]
 
-        total_tokens = (self.primary["totalTokens"] or 0) + (self.secondary["totalTokens"] or 0)
-        has_tokens = self.primary["tokensAvailable"] or self.secondary["tokensAvailable"]
+        total_tokens = (self.primary["totalTokens"] or 0) + (self.secondary["totalTokens"] or 0) + (self.gemini["totalTokens"] or 0)
+        has_tokens = self.primary["tokensAvailable"] or self.secondary["tokensAvailable"] or self.gemini["tokensAvailable"]
 
         local_usage_state = "NORMAL"
         if (
@@ -192,7 +218,11 @@ class LLMMonitorService:
             active_provider = self.secondary["providerName"]
             active_model = self.secondary["model"]
             overall_status = self.secondary["status"]
-        elif self.active_tier == "local_fallback" or (not self.primary["isConfigured"] and not self.secondary["isConfigured"]):
+        elif self.active_tier == "gemini" or (not self.primary["isConfigured"] and not self.secondary["isConfigured"] and self.gemini["isConfigured"]):
+            active_provider = self.gemini["providerName"]
+            active_model = self.gemini["model"]
+            overall_status = self.gemini["status"]
+        elif self.active_tier == "local_fallback" or (not self.primary["isConfigured"] and not self.secondary["isConfigured"] and not self.gemini["isConfigured"]):
             active_provider = self.local_fallback["providerName"]
             active_model = self.local_fallback["model"]
             overall_status = "FALLBACK_ACTIVE" if self.fallback_active else "ONLINE"
@@ -213,6 +243,7 @@ class LLMMonitorService:
             "thresholdConfig": dict(self.thresholds),
             "primary": dict(self.primary),
             "secondary": dict(self.secondary),
+            "gemini": dict(self.gemini),
             "localFallback": dict(self.local_fallback),
             "totalRequests": total_req,
             "totalSuccessfulRequests": total_success,
@@ -226,6 +257,8 @@ class LLMMonitorService:
             return self.primary
         if tier == "secondary":
             return self.secondary
+        if tier == "gemini":
+            return self.gemini
         return self.local_fallback
 
     def _sanitize(self, msg: str) -> str:

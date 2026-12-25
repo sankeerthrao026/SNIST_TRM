@@ -69,6 +69,7 @@ export interface AdvisorChatMessage {
   content: string;
   timestamp: string;
   isError?: boolean;
+  providerUsed?: string;
 }
 
 export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) => void }) {
@@ -265,6 +266,7 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
           role: 'assistant',
           content: welcomeMessageText,
           timestamp: formatTime(),
+          providerUsed: 'Offline rules',
         },
         ...nonWelcome,
       ];
@@ -455,6 +457,7 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
         role: 'assistant',
         content: data.reply,
         timestamp: formatTime(),
+        providerUsed: data.providerUsed,
       };
 
       setMessages((prev) => [...prev, aiMsg]);
@@ -955,6 +958,27 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
                         : 'bg-muted/40 border text-foreground rounded-tl-xs'
                     }`}
                   >
+                    {msg.role === 'assistant' && !msg.isError && (() => {
+                      const p = msg.providerUsed || adviceData?.providerUsed || 'Offline rules';
+                      const isLiveAi = p.startsWith('Live AI') || p.includes('Live Advisory');
+                      return (
+                        <div className="flex items-center gap-2 mb-1.5 pb-1.5 border-b border-border/40">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                            RuralCred Finance Advisor
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                              isLiveAi
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                                : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'
+                            }`}
+                            title={p}
+                          >
+                            {isLiveAi ? 'Live AI' : 'Offline rules'}
+                          </span>
+                        </div>
+                      );
+                    })()}
                     <p className="whitespace-pre-wrap">{msg.content}</p>
                     <p
                       className={`text-[10px] mt-1.5 text-right ${

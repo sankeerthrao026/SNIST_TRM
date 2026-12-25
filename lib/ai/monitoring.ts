@@ -59,13 +59,14 @@ export interface LLMMonitoringSnapshot {
   overallStatus: ProviderStatus;
   fallbackActive: boolean;
   fallbackReason: string | null;
-  activeTier: 'primary' | 'secondary' | 'local_fallback';
+  activeTier: 'primary' | 'secondary' | 'gemini' | 'local_fallback';
   quotaRemaining: string;
   quotaSource: QuotaSource;
   localUsageState: 'NORMAL' | 'WARNING' | 'CRITICAL';
   thresholdConfig: LocalThresholdConfig;
   primary: ProviderMetrics;
   secondary: ProviderMetrics;
+  gemini?: ProviderMetrics;
   localFallback: ProviderMetrics;
   totalRequests: number;
   totalSuccessfulRequests: number;
@@ -124,6 +125,26 @@ class LLMMonitor {
     lastLatencyMs: null,
   };
 
+  private gemini: ProviderMetrics = {
+    providerName: 'Google Gemini',
+    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    isConfigured: Boolean(process.env.GEMINI_API_KEY),
+    status: Boolean(process.env.GEMINI_API_KEY) ? 'ONLINE' : 'UNKNOWN',
+    requestCount: 0,
+    successfulRequestCount: 0,
+    failedRequestCount: 0,
+    inputTokens: null,
+    outputTokens: null,
+    totalTokens: null,
+    tokensAvailable: false,
+    lastRequestAt: null,
+    lastSuccessAt: null,
+    lastErrorAt: null,
+    lastErrorMessage: null,
+    lastErrorType: null,
+    lastLatencyMs: null,
+  };
+
   private localFallback: ProviderMetrics = {
     providerName: 'Deterministic Grounded Engine',
     model: 'local-dataset-synthesizer',
@@ -146,10 +167,10 @@ class LLMMonitor {
 
   private fallbackActive: boolean = false;
   private fallbackReason: string | null = null;
-  private activeTier: 'primary' | 'secondary' | 'local_fallback' = 'primary';
+  private activeTier: 'primary' | 'secondary' | 'gemini' | 'local_fallback' = 'primary';
   private providerReportedQuota: string | null = null;
 
-  private explicitConfig: { primary?: boolean; secondary?: boolean } = {};
+  private explicitConfig: { primary?: boolean; secondary?: boolean; gemini?: boolean } = {};
 
   public updateConfig() {
     this.primary.isConfigured = this.explicitConfig.primary !== undefined
@@ -158,23 +179,28 @@ class LLMMonitor {
     this.secondary.isConfigured = this.explicitConfig.secondary !== undefined
       ? this.explicitConfig.secondary
       : Boolean(process.env.NVIDIA_API_KEY);
+    this.gemini.isConfigured = this.explicitConfig.gemini !== undefined
+      ? this.explicitConfig.gemini
+      : Boolean(process.env.GEMINI_API_KEY);
     if (!this.fallbackActive) {
       if (this.primary.isConfigured) {
         this.activeTier = 'primary';
       } else if (this.secondary.isConfigured) {
         this.activeTier = 'secondary';
+      } else if (this.gemini.isConfigured) {
+        this.activeTier = 'gemini';
       } else {
         this.activeTier = 'local_fallback';
       }
     }
   }
 
-  public setConfigured(providerKey: 'primary' | 'secondary', configured: boolean) {
+  public setConfigured(providerKey: 'primary' | 'secondary' | 'gemini', configured: boolean) {
     this.explicitConfig[providerKey] = configured;
     this.updateConfig();
   }
 
-  public recordRequestStart(providerKey: 'primary' | 'secondary' | 'local_fallback', modelName?: string) {
+  public recordRequestStart(providerKey: 'primary' | 'secondary' | 'gemini' | 'local_fallback', modelName?: string) {
     this.updateConfig();
     const target = this.getProviderMetrics(providerKey);
     target.requestCount++;
@@ -183,7 +209,7 @@ class LLMMonitor {
   }
 
   public recordRequestSuccess(
-    providerKey: 'primary' | 'secondary' | 'local_fallback',
+    providerKey: 'primary' | 'secondary' | 'gemini' | 'local_fallback',
     modelName: string,
     usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number },
     latencyMs?: number,
@@ -217,11 +243,15 @@ class LLMMonitor {
       this.fallbackActive = false;
       this.fallbackReason = null;
       this.activeTier = 'secondary';
+    } else if (providerKey === 'gemini' && !this.primary.isConfigured && !this.secondary.isConfigured) {
+      this.fallbackActive = false;
+      this.fallbackReason = null;
+      this.activeTier = 'gemini';
     }
   }
 
   public recordRequestFailure(
-    providerKey: 'primary' | 'secondary' | 'local_fallback',
+    providerKey: 'primary' | 'secondary' | 'gemini' | 'local_fallback',
     modelName: string,
     errorType: string,
     errorMessage: string,
@@ -250,7 +280,7 @@ class LLMMonitor {
 
   public recordFallbackActivation(
     fromProvider: string,
-    toTier: 'secondary' | 'local_fallback',
+    toTier: 'secondary' | 'gemini' | 'local_fallback',
     reason: string
   ) {
     this.fallbackActive = true;
@@ -296,12 +326,12 @@ class LLMMonitor {
   public getSnapshot(): LLMMonitoringSnapshot {
     this.updateConfig();
 
-    const totalReq = this.primary.requestCount + this.secondary.requestCount + this.localFallback.requestCount;
-    const totalSuccess = this.primary.successfulRequestCount + this.secondary.successfulRequestCount + this.localFallback.successfulRequestCount;
-    const totalFailed = this.primary.failedRequestCount + this.secondary.failedRequestCount + this.localFallback.failedRequestCount;
+    const totalReq = this.primary.requestCount + this.secondary.requestCount + this.gemini.requestCount + this.localFallback.requestCount;
+    const totalSuccess = this.primary.successfulRequestCount + this.secondary.successfulRequestCount + this.gemini.successfulRequestCount + this.localFallback.successfulRequestCount;
+    const totalFailed = this.primary.failedRequestCount + this.secondary.failedRequestCount + this.gemini.failedRequestCount + this.localFallback.failedRequestCount;
 
-    const totalTokens = (this.primary.totalTokens || 0) + (this.secondary.totalTokens || 0);
-    const hasAnyTokens = this.primary.tokensAvailable || this.secondary.tokensAvailable;
+    const totalTokens = (this.primary.totalTokens || 0) + (this.secondary.totalTokens || 0) + (this.gemini.totalTokens || 0);
+    const hasAnyTokens = this.primary.tokensAvailable || this.secondary.tokensAvailable || this.gemini.tokensAvailable;
 
     // Evaluate local threshold state
     let localUsageState: 'NORMAL' | 'WARNING' | 'CRITICAL' = 'NORMAL';
@@ -326,7 +356,11 @@ class LLMMonitor {
       activeProvider = this.secondary.providerName;
       activeModel = this.secondary.model;
       overallStatus = this.secondary.status;
-    } else if (this.activeTier === 'local_fallback' || (!this.primary.isConfigured && !this.secondary.isConfigured)) {
+    } else if (this.activeTier === 'gemini' || (!this.primary.isConfigured && !this.secondary.isConfigured && this.gemini.isConfigured)) {
+      activeProvider = this.gemini.providerName;
+      activeModel = this.gemini.model;
+      overallStatus = this.gemini.status;
+    } else if (this.activeTier === 'local_fallback' || (!this.primary.isConfigured && !this.secondary.isConfigured && !this.gemini.isConfigured)) {
       activeProvider = this.localFallback.providerName;
       activeModel = this.localFallback.model;
       overallStatus = this.fallbackActive ? 'FALLBACK_ACTIVE' : 'ONLINE';
@@ -349,6 +383,7 @@ class LLMMonitor {
       thresholdConfig: { ...this.thresholds },
       primary: { ...this.primary },
       secondary: { ...this.secondary },
+      gemini: { ...this.gemini },
       localFallback: { ...this.localFallback },
       totalRequests: totalReq,
       totalSuccessfulRequests: totalSuccess,
@@ -358,9 +393,10 @@ class LLMMonitor {
     };
   }
 
-  private getProviderMetrics(tier: 'primary' | 'secondary' | 'local_fallback'): ProviderMetrics {
+  private getProviderMetrics(tier: 'primary' | 'secondary' | 'gemini' | 'local_fallback'): ProviderMetrics {
     if (tier === 'primary') return this.primary;
     if (tier === 'secondary') return this.secondary;
+    if (tier === 'gemini') return this.gemini;
     return this.localFallback;
   }
 

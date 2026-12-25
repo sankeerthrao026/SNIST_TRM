@@ -20,6 +20,7 @@ export interface GeminiCallParams {
 export interface GeminiCallResult {
   text: string;
   model: string;
+  provider?: 'openai' | 'nvidia' | 'gemini';
   success: boolean;
   error?: string;
 }
@@ -50,6 +51,7 @@ import { llmMonitor } from './monitoring';
 export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCallResult> {
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
   const nvidiaKey = process.env.NVIDIA_API_KEY?.trim();
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
 
   // 1. Try GPT Provider (Primary)
   if (openaiKey) {
@@ -57,7 +59,9 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
     const chatUrl = `${baseUrl}/chat/completions`;
 
     // Deduplicate candidate models
-    const candidateModels = Array.from(new Set(GPT_MODELS.filter(Boolean)));
+    const candidateModels = Array.from(
+      new Set([process.env.OPENAI_MODEL || 'gpt-4o-mini', 'gpt-4o-mini', 'gpt-4o', 'gpt-3.5-turbo'].filter(Boolean))
+    );
 
     for (const model of candidateModels) {
       const startTime = Date.now();
@@ -88,7 +92,7 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
             'Accept': 'application/json',
           },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(3500),
+          signal: AbortSignal.timeout(25000),
         });
 
         const latencyMs = Date.now() - startTime;
@@ -126,6 +130,7 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
         return {
           text: rawText,
           model,
+          provider: 'openai',
           success: true,
         };
       } catch (err: any) {
@@ -145,7 +150,13 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
     const baseUrl = (process.env.NVIDIA_BASE_URL || 'https://integrate.api.nvidia.com/v1').replace(/\/+$/, '');
     const chatUrl = `${baseUrl}/chat/completions`;
 
-    const candidateModels = Array.from(new Set(NVIDIA_MODELS.filter(Boolean)));
+    const candidateModels = Array.from(
+      new Set([
+        process.env.NVIDIA_MODEL || 'nvidia/nemotron-3-ultra-550b-a55b',
+        'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+        'nvidia/nemotron-3.5-lightning-30b-a3b',
+      ].filter(Boolean))
+    );
 
     for (const model of candidateModels) {
       const startTime = Date.now();
@@ -176,7 +187,7 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
             'Accept': 'application/json',
           },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(2500),
+          signal: AbortSignal.timeout(25000),
         });
 
         const latencyMs = Date.now() - startTime;
@@ -214,6 +225,7 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
         return {
           text: rawText,
           model,
+          provider: 'nvidia',
           success: true,
         };
       } catch (err: any) {
@@ -225,10 +237,107 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
       }
     }
 
-    llmMonitor.recordFallbackActivation('NVIDIA NIM', 'local_fallback', 'All NVIDIA candidate models failed or timed out');
+    llmMonitor.recordFallbackActivation('NVIDIA NIM', geminiKey ? 'gemini' : 'local_fallback', 'All NVIDIA candidate models failed or timed out');
   }
 
-  // 3. Final Safety Fallback: Deterministic Grounded Engine
+  // 3. Try Google Gemini REST v1beta Provider (Tertiary)
+  if (geminiKey) {
+    const candidateModels = Array.from(
+      new Set([process.env.GEMINI_MODEL || 'gemini-2.5-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'].filter(Boolean))
+    );
+
+    for (const model of candidateModels) {
+      const startTime = Date.now();
+      llmMonitor.recordRequestStart('gemini', model);
+      try {
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+        const generationConfig: Record<string, any> = {
+          temperature: params.temperature ?? 0.2,
+          maxOutputTokens: 2048,
+        };
+        if (params.responseMimeType === 'application/json') {
+          generationConfig.responseMimeType = 'application/json';
+        }
+
+        const body: Record<string, any> = {
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: params.userPrompt }],
+            },
+          ],
+          generationConfig,
+        };
+
+        if (params.systemInstruction) {
+          body.systemInstruction = {
+            parts: [{ text: params.systemInstruction }],
+          };
+        }
+
+        const res = await fetch(geminiUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiKey,
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(25000),
+        });
+
+        const latencyMs = Date.now() - startTime;
+
+        if (!res.ok) {
+          const errorText = await res.text().catch(() => '');
+          console.warn(`[AI Advisory] Gemini request failed (HTTP ${res.status}) - ${errorText.slice(0, 100)}`);
+          llmMonitor.recordRequestFailure('gemini', model, `HTTP_${res.status}`, errorText, res.status);
+          if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 429 || res.status === 503) {
+            break;
+          }
+          continue;
+        }
+
+        const json = await res.json();
+        const parts = json?.candidates?.[0]?.content?.parts;
+        const rawText = Array.isArray(parts)
+          ? parts.map((p: any) => p?.text || '').join('').trim()
+          : '';
+
+        if (!rawText) {
+          console.warn('[AI Advisory] Gemini request returned empty content');
+          llmMonitor.recordRequestFailure('gemini', model, 'EMPTY_CONTENT', 'Empty response content', res.status);
+          continue;
+        }
+
+        const usage = json?.usageMetadata
+          ? {
+              inputTokens: json.usageMetadata.promptTokenCount,
+              outputTokens: json.usageMetadata.candidatesTokenCount,
+              totalTokens: json.usageMetadata.totalTokenCount,
+            }
+          : undefined;
+
+        llmMonitor.recordRequestSuccess('gemini', model, usage, latencyMs);
+        console.log(`[AI Advisory] Gemini inference completed | Latency: ${latencyMs}ms | Status: SUCCESS`);
+
+        return {
+          text: rawText,
+          model,
+          provider: 'gemini',
+          success: true,
+        };
+      } catch (err: any) {
+        const errorMsg = err?.message || 'Network exception';
+        console.warn(`[AI Advisory] Gemini request timed out / exception (${errorMsg})`);
+        llmMonitor.recordRequestFailure('gemini', model, 'NETWORK_EXCEPTION', errorMsg);
+        break;
+      }
+    }
+
+    llmMonitor.recordFallbackActivation('Google Gemini', 'local_fallback', 'All Gemini candidate models failed or timed out');
+  }
+
+  // 4. Final Safety Fallback: Deterministic Grounded Engine
   llmMonitor.recordRequestStart('local_fallback');
   llmMonitor.recordRequestSuccess('local_fallback', 'local-dataset-synthesizer', undefined, 0);
   console.log('[AI Advisory] Grounded deterministic fallback activated');

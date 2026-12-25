@@ -945,7 +945,7 @@ def generate_finance_advice(req: FinanceAdviceRequest) -> FinanceAdviceResponse:
         )
 
     # Conversational reply handling (answering userQuery or welcome overview)
-    provider_used = "Grounded Financial Calculation Engine"
+    provider_used = "Offline rules (Grounded Financial Engine)"
     reply_text = ""
 
     # Aggregate logbook / income numbers from request if provided
@@ -967,6 +967,9 @@ def generate_finance_advice(req: FinanceAdviceRequest) -> FinanceAdviceResponse:
     dscr = round((monthly_profit / monthly_emi_equiv * 100.0)) / 100.0 if monthly_emi_equiv > 0 else 9.99
 
     sector_info = resolve_sector(cat_clean)
+    active_plan = calculate_finance_plan(req.marginCapital)
+    scheme_interest_rate = active_plan.scheme.interestRateAnnual
+    scheme_tenure_years = active_plan.scheme.tenureYears
 
     context_dict = {
         "profile": {
@@ -995,9 +998,11 @@ def generate_finance_advice(req: FinanceAdviceRequest) -> FinanceAdviceResponse:
             "loanAmount": req.loanAmount,
             "projectCost": req.projectCost,
             "quarterlyEmi": req.quarterlyEmi,
+            "interestRate": scheme_interest_rate,
+            "tenureYears": scheme_tenure_years,
             "monthlyEmiEquivalent": monthly_emi_equiv,
-            "interestRate": 9.0,
-            "tenureYears": 5,
+            "interestRate": scheme_interest_rate,
+            "tenureYears": scheme_tenure_years,
             "workingCapitalAmount": wc_breakdown.workingCapitalAmount,
             "workingCapitalPercent": wc_breakdown.workingCapitalPercent,
             "capexAmount": wc_breakdown.capexAmount,
@@ -1047,6 +1052,8 @@ def generate_finance_advice(req: FinanceAdviceRequest) -> FinanceAdviceResponse:
             "loanAmount": req.loanAmount,
             "projectCost": req.projectCost,
             "quarterlyEmi": req.quarterlyEmi,
+            "interestRate": scheme_interest_rate,
+            "tenureYears": scheme_tenure_years,
             "workingCapitalAmount": wc_breakdown.workingCapitalAmount,
             "workingCapitalPercent": wc_breakdown.workingCapitalPercent,
             "capexAmount": wc_breakdown.capexAmount,
@@ -1066,7 +1073,8 @@ def generate_finance_advice(req: FinanceAdviceRequest) -> FinanceAdviceResponse:
             )
             if gemini_reply:
                 reply_text = gemini_reply
-                provider_used = gemini_service.last_model_used or "GPT (gpt-4o-mini)"
+                model_label = gemini_service.last_model_used or "LLM"
+                provider_used = f"Live AI ({model_label})"
 
         # Grounded conversational fallback (uses verified calculation summary)
         if not reply_text:

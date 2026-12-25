@@ -91,14 +91,14 @@ export async function POST(request: NextRequest) {
     });
 
     let replyText = '';
-    let providerUsed = 'Grounded Financial Calculation Engine';
+    let providerUsed = 'Offline rules (Grounded Financial Engine)';
 
     // 3. Question / Intent Understanding & Calculations
     if (userQuery && userQuery.trim()) {
       const intentResult = classifyFinancialQueryIntent(userQuery);
       const calcResult = performQuestionSpecificCalculations(context, intentResult);
 
-      if (process.env.OPENAI_API_KEY || process.env.NVIDIA_API_KEY) {
+      if (process.env.OPENAI_API_KEY || process.env.NVIDIA_API_KEY || process.env.GEMINI_API_KEY) {
         const { systemPrompt, userPrompt } = buildDynamicAdvisorPrompt(
           context,
           intentResult,
@@ -116,7 +116,7 @@ export async function POST(request: NextRequest) {
 
           if (geminiResult.success && geminiResult.text?.trim()) {
             replyText = geminiResult.text.trim();
-            providerUsed = 'Live Advisory Engine';
+            providerUsed = geminiResult.model ? `Live AI (${geminiResult.model})` : 'Live AI';
           }
         } catch (err) {
           console.warn('[FinanceAdvisor Route] Advisory call failed, proceeding with verified calculations synthesizer:', err);
