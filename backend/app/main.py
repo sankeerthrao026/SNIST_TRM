@@ -5,7 +5,7 @@ from app.config import settings
 from app.models.schemas import HealthResponse
 from app.services.chroma_service import chroma_service
 from app.services.gemini_service import gemini_service
-from app.api import profile, finance, logbook, risk, dashboard, advisor, voice, plan
+from app.api import profile, finance, logbook, risk, dashboard, advisor, voice, plan, decision, feedback, triveda_agents
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -78,3 +78,6 @@ app.include_router(dashboard.router, prefix=settings.API_PREFIX)
 app.include_router(advisor.router, prefix=settings.API_PREFIX)
 app.include_router(voice.router, prefix=settings.API_PREFIX)
 app.include_router(plan.router, prefix=settings.API_PREFIX)
+app.include_router(decision.router, prefix=settings.API_PREFIX)
+app.include_router(feedback.router, prefix=settings.API_PREFIX)
+app.include_router(triveda_agents.router, prefix=settings.API_PREFIX)
