@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useApp } from '@/context/AppContext';
 import { UnifiedBusinessPlan, generateUnifiedBusinessPlan, BusinessPlanRequest } from '@/lib/finance/plan';
 import { getClientAuthHeaders } from '@/lib/api/auth-headers';
@@ -8,6 +8,17 @@ import { exportPlanToPdf } from '@/lib/export/pdf';
 import { formatINR } from '@/lib/utils/currency';
 import { Button } from '@/components/ui/button';
 import { SchemeCalculationResult } from '@/lib/finance/schemes';
+import {
+  buildPlanExplanationSections,
+  type PlanExplanationLanguage,
+} from '@/lib/voice/plan-explainer';
+import {
+  speakTextWithGeminiFallback,
+  stopActiveTtsPlayback,
+  NO_VOICE_HONEST_MESSAGE,
+  type SpeakTextResult,
+  type TtsPlaybackState,
+} from '@/lib/voice/tts';
 import {
   FileText,
   Printer,
@@ -28,6 +39,11 @@ import {
   BadgePercent,
   FileCheck,
   HelpCircle,
+  Volume2,
+  SkipForward,
+  RotateCcw,
+  Square as StopIcon,
+  BookOpen,
 } from 'lucide-react';
 import { FeasibilityScoreCard } from '@/components/feasibility/FeasibilityScoreCard';
 import { ScenarioSimulatorCard } from '@/components/simulator/ScenarioSimulatorCard';
@@ -50,10 +66,172 @@ export function BusinessPlanScreen() {
   } = useApp();
   const t = dictionary.businessPlan;
   const isTe = language === 'te';
+  const explainLang: PlanExplanationLanguage =
+    language === 'te' ? 'te' : language === 'hi' ? 'hi' : 'en';
 
   const [loading, setLoading] = useState(false);
   const [plan, setPlan] = useState<UnifiedBusinessPlan | null>(null);
   const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>({});
+
+  // Plan voice explanation state
+  const [explainerOpen, setExplainerOpen] = useState(false);
+  const [currentSectionIdx, setCurrentSectionIdx] = useState(0);
+  const [showSectionText, setShowSectionText] = useState(false);
+  const [ttsState, setTtsState] = useState<TtsPlaybackState>('idle');
+  const [ttsNotice, setTtsNotice] = useState<string | null>(null);
+  const playbackTokenRef = useRef(0);
+  const activeControllerRef = useRef<SpeakTextResult | null>(null);
+  const controllerSectionIdxRef = useRef<number | null>(null);
+
+  const explanationSections = useMemo(() => {
+    if (!plan) return [];
+    return buildPlanExplanationSections(plan, explainLang);
+  }, [plan, explainLang]);
+
+  const stopExplanation = useCallback((closePanel: boolean = false) => {
+    playbackTokenRef.current += 1;
+    if (activeControllerRef.current) {
+      try {
+        activeControllerRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      activeControllerRef.current = null;
+    }
+    controllerSectionIdxRef.current = null;
+    stopActiveTtsPlayback();
+    setTtsState('idle');
+    setTtsNotice(null);
+    if (closePanel) {
+      setExplainerOpen(false);
+    }
+  }, []);
+
+  const playSectionAt = useCallback(
+    async (index: number, sectionsOverride?: ReturnType<typeof buildPlanExplanationSections>) => {
+      const list = sectionsOverride ?? explanationSections;
+      if (index < 0 || index >= list.length) {
+        stopExplanation(false);
+        return;
+      }
+
+      const token = ++playbackTokenRef.current;
+      setExplainerOpen(true);
+      setCurrentSectionIdx(index);
+      setTtsNotice(null);
+      setTtsState('loading');
+
+      if (activeControllerRef.current) {
+        try {
+          activeControllerRef.current.stop();
+        } catch {
+          // Ignore stop errors
+        }
+        activeControllerRef.current = null;
+      }
+
+      const section = list[index];
+      const headers = await getClientAuthHeaders().catch(() => ({}));
+      if (playbackTokenRef.current !== token) return;
+
+      let blockedOrUnavailable = false;
+      controllerSectionIdxRef.current = index;
+
+      const controller = await speakTextWithGeminiFallback({
+        text: section.spokenText,
+        language: explainLang,
+        headers,
+        onStateChange: (state, detail) => {
+          if (playbackTokenRef.current !== token) return;
+          setTtsState(state);
+          if (state === 'autoplay_blocked') {
+            blockedOrUnavailable = true;
+            setTtsNotice(
+              explainLang === 'te'
+                ? 'ఆటోప్లే ఆపబడింది. వినడానికి "మళ్ళీ వినండి" బటన్ నొక్కండి.'
+                : explainLang === 'hi'
+                  ? 'ऑटोप्ले रुका है। सुनने के लिए "फिर सुनें" दबाएं।'
+                  : detail || 'Tap Repeat to start audio playback.'
+            );
+          } else if (state === 'no_voice') {
+            blockedOrUnavailable = true;
+            setTtsNotice(
+              explainLang === 'te'
+                ? 'ఈ పరికరంలో ఈ భాషకు వాయిస్ అందుబాటులో లేదు. "చదవండి" నొక్కి పాఠ్యాన్ని చదవండి.'
+                : explainLang === 'hi'
+                  ? 'इस डिवाइस पर इस भाषा की आवाज उपलब्ध नहीं है। "पढ़ें" दबाकर टेक्स्ट पढ़ें।'
+                  : detail || NO_VOICE_HONEST_MESSAGE
+            );
+          } else if (state === 'error') {
+            blockedOrUnavailable = true;
+            setTtsNotice(
+              explainLang === 'te'
+                ? 'ఆడియో ప్లే చేయలేకపోయాము. "చదవండి" నొక్కి పాఠ్యాన్ని చూడండి.'
+                : explainLang === 'hi'
+                  ? 'ऑडियो नहीं चल सका। "पढ़ें" दबाकर टेक्स्ट देखें।'
+                  : detail || 'Unable to play speech on this device.'
+            );
+          } else if (state === 'playing') {
+            setTtsNotice(null);
+          }
+        },
+        onEnd: () => {
+          if (playbackTokenRef.current !== token) return;
+          if (blockedOrUnavailable) return;
+          const nextIdx = index + 1;
+          if (nextIdx < list.length) {
+            void playSectionAt(nextIdx, list);
+          } else {
+            setTtsState('idle');
+          }
+        },
+      });
+
+      if (playbackTokenRef.current !== token) {
+        try {
+          controller.stop();
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+
+      activeControllerRef.current = controller;
+    },
+    [explanationSections, explainLang, stopExplanation]
+  );
+
+  const handleStartExplain = () => {
+    void playSectionAt(0, explanationSections);
+  };
+
+  const handleNextSection = () => {
+    const nextIdx = currentSectionIdx + 1;
+    if (nextIdx < explanationSections.length) {
+      void playSectionAt(nextIdx, explanationSections);
+    } else {
+      stopExplanation(false);
+    }
+  };
+
+  const handleRepeatSection = () => {
+    if (
+      activeControllerRef.current &&
+      controllerSectionIdxRef.current === currentSectionIdx
+    ) {
+      setTtsNotice(null);
+      void activeControllerRef.current.replay();
+      return;
+    }
+    void playSectionAt(currentSectionIdx, explanationSections);
+  };
+
+  // Stop speaking on unmount or language switch
+  useEffect(() => {
+    return () => {
+      stopExplanation(false);
+    };
+  }, [explainLang, stopExplanation]);
 
   // Generate or regenerate plan
   const generatePlan = async (targetSchemeId?: string) => {
@@ -223,6 +401,163 @@ export function BusinessPlanScreen() {
       {/* Plan Document Preview */}
       {plan ? (
         <div className="rounded-2xl border bg-card p-6 sm:p-10 shadow-sm flex flex-col gap-8 print:border-none print:shadow-none print:p-0 print:m-0 text-foreground">
+          {/* Explain My Plan Guided Voice Card */}
+          <div className="rounded-2xl border-2 border-primary/25 bg-primary/5 p-4 sm:p-5 print:hidden">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-xs">
+                  <Volume2 className={`size-5 ${ttsState === 'playing' ? 'animate-pulse' : ''}`} />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold font-sora text-foreground">
+                    {explainLang === 'te'
+                      ? 'నా ప్లాన్ వివరించండి'
+                      : explainLang === 'hi'
+                        ? 'मेरी योजना समझाएं'
+                        : 'Explain my plan'}
+                  </h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {explainLang === 'te'
+                      ? 'ఖర్చు, మార్జిన్, రుణం, నెలవారీ వాయిదా మరియు అంచనా ఆదాయాన్ని 9 సులభమైన భాగాలలో వినండి.'
+                      : explainLang === 'hi'
+                        ? 'लागत, मार्जिन, लोन, मासिक किस्त और अनुमानित कमाई को 9 आसान भागों में सुनें।'
+                        : 'Listen to your cost, margin, loan, monthly EMI, and estimated earnings in 9 simple steps.'}
+                  </p>
+                </div>
+              </div>
+
+              {!explainerOpen && (
+                <Button
+                  size="lg"
+                  onClick={handleStartExplain}
+                  className="font-semibold gap-2 cursor-pointer shrink-0"
+                >
+                  <Volume2 className="size-4" />
+                  <span>
+                    {explainLang === 'te'
+                      ? 'నా ప్లాన్ వివరించండి'
+                      : explainLang === 'hi'
+                        ? 'मेरी योजना समझाएं'
+                        : 'Explain my plan'}
+                  </span>
+                </Button>
+              )}
+            </div>
+
+            {explainerOpen && explanationSections.length > 0 && (() => {
+              const currentSection = explanationSections[currentSectionIdx] ?? explanationSections[0];
+              const isLastSection = currentSectionIdx >= explanationSections.length - 1;
+              return (
+                <div className="mt-4 pt-4 border-t border-primary/15 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-primary">
+                        {explainLang === 'te'
+                          ? `భాగం ${currentSectionIdx + 1} / ${explanationSections.length}`
+                          : explainLang === 'hi'
+                            ? `भाग ${currentSectionIdx + 1} / ${explanationSections.length}`
+                            : `Section ${currentSectionIdx + 1} of ${explanationSections.length}`}
+                      </span>
+                      <h4 className="text-sm sm:text-base font-bold text-foreground mt-0.5">
+                        {currentSection.title}
+                      </h4>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {ttsState === 'loading' && (
+                        <span className="text-[11px] font-medium text-muted-foreground">
+                          {explainLang === 'te'
+                            ? 'లోడ్ అవుతోంది...'
+                            : explainLang === 'hi'
+                              ? 'लोड हो रहा है...'
+                              : 'Loading audio...'}
+                        </span>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setShowSectionText((prev) => !prev)}
+                        className="gap-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        <BookOpen className="size-3.5" />
+                        <span>
+                          {explainLang === 'te'
+                            ? 'చదవండి'
+                            : explainLang === 'hi'
+                              ? 'पढ़ें'
+                              : 'Read'}
+                        </span>
+                      </Button>
+                    </div>
+                  </div>
+
+                  {showSectionText && (
+                    <p className="rounded-xl border bg-background/90 p-3 text-xs sm:text-sm leading-relaxed text-foreground">
+                      {currentSection.spokenText}
+                    </p>
+                  )}
+
+                  {ttsNotice && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2">
+                      <AlertCircle className="size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <span>{ttsNotice}</span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <Button
+                      size="lg"
+                      onClick={handleNextSection}
+                      disabled={isLastSection && ttsState !== 'playing'}
+                      className="flex-1 sm:flex-none min-w-[120px] font-semibold gap-2 cursor-pointer"
+                    >
+                      <SkipForward className="size-4" />
+                      <span>
+                        {explainLang === 'te'
+                          ? 'తర్వాత'
+                          : explainLang === 'hi'
+                            ? 'अगला'
+                            : 'Next'}
+                      </span>
+                    </Button>
+
+                    <Button
+                      variant="outline"
+                      size="lg"
+                      onClick={handleRepeatSection}
+                      className="flex-1 sm:flex-none min-w-[120px] font-semibold gap-2 cursor-pointer bg-background"
+                    >
+                      <RotateCcw className="size-4" />
+                      <span>
+                        {explainLang === 'te'
+                          ? 'మళ్ళీ వినండి'
+                          : explainLang === 'hi'
+                            ? 'फिर सुनें'
+                            : 'Repeat'}
+                      </span>
+                    </Button>
+
+                    <Button
+                      variant="destructive"
+                      size="lg"
+                      onClick={() => stopExplanation(false)}
+                      className="flex-1 sm:flex-none min-w-[110px] font-semibold gap-2 cursor-pointer"
+                    >
+                      <StopIcon className="size-4" />
+                      <span>
+                        {explainLang === 'te'
+                          ? 'ఆపండి'
+                          : explainLang === 'hi'
+                            ? 'रोकें'
+                            : 'Stop'}
+                      </span>
+                    </Button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
           {/* Header Banner with Bank Memorandum Style */}
           <div className="border-b pb-6 flex flex-col sm:flex-row justify-between items-start gap-4">
             <div>

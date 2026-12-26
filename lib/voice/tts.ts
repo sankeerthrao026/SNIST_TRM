@@ -1,6 +1,39 @@
 export type TtsLanguage = 'en' | 'te' | 'hi';
 
+export type TtsPlaybackState =
+  | 'idle'
+  | 'loading'
+  | 'playing'
+  | 'paused'
+  | 'autoplay_blocked'
+  | 'no_voice'
+  | 'error';
+
+export type TtsProvider = 'elevenlabs' | 'sarvam' | 'Gemini TTS' | 'browser-tts' | 'text-only';
+
 export const TTS_AUTOPLAY_STORAGE_KEY = 'ruralcred_tts_autoplay';
+export const DEFAULT_TTS_CHUNK_MAX_CHARS = 420;
+export const NO_VOICE_HONEST_MESSAGE = 'No voice available for this language on this device.';
+
+export interface CachedTtsChunk {
+  dataUrl: string;
+  mimeType: string;
+  provider: TtsProvider;
+}
+
+const ttsAudioCache = new Map<string, CachedTtsChunk>();
+
+function buildCacheKey(lang: TtsLanguage, chunkText: string): string {
+  return `${lang}::${chunkText}`;
+}
+
+export function clearTtsAudioCache(): void {
+  ttsAudioCache.clear();
+}
+
+export function getTtsAudioCacheSize(): number {
+  return ttsAudioCache.size;
+}
 
 export interface BusinessSpeechSummaryInput {
   reply?: string;
@@ -26,15 +59,25 @@ export interface SpeakTextOptions {
   text: string;
   language?: TtsLanguage | string;
   headers?: Record<string, string>;
+  maxChunkChars?: number;
   onEnd?: () => void;
+  onStateChange?: (state: TtsPlaybackState, detail?: string) => void;
 }
 
 export interface SpeakTextResult {
-  provider: 'Gemini TTS' | 'browser-tts' | 'text-only';
+  provider: TtsProvider;
+  state: TtsPlaybackState;
+  message?: string;
+  chunksCount: number;
+  play: () => Promise<void>;
+  pause: () => void;
+  resume: () => Promise<void>;
   stop: () => void;
+  replay: () => Promise<void>;
 }
 
 let activeStopHandler: (() => void) | null = null;
+let activeController: SpeakTextResult | null = null;
 
 export function stopActiveTtsPlayback(): void {
   if (activeStopHandler) {
@@ -45,6 +88,7 @@ export function stopActiveTtsPlayback(): void {
     }
     activeStopHandler = null;
   }
+  activeController = null;
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel();
@@ -54,12 +98,18 @@ export function stopActiveTtsPlayback(): void {
   }
 }
 
+export function getActiveTtsController(): SpeakTextResult | null {
+  return activeController;
+}
+
 export function getTtsAutoPlayPreference(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined') return true;
   try {
-    return window.localStorage.getItem(TTS_AUTOPLAY_STORAGE_KEY) === 'true';
+    const val = window.localStorage.getItem(TTS_AUTOPLAY_STORAGE_KEY);
+    if (val === null) return true; // Voice-first: auto-play ON by default
+    return val === 'true';
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -76,6 +126,11 @@ function normalizeLanguage(language?: string): TtsLanguage {
   if (language === 'te' || language === 'hi' || language === 'en') {
     return language;
   }
+  if (typeof language === 'string') {
+    const lower = language.toLowerCase();
+    if (lower.startsWith('te')) return 'te';
+    if (lower.startsWith('hi')) return 'hi';
+  }
   return 'en';
 }
 
@@ -84,56 +139,137 @@ function formatInr(amount?: number | null): string {
   return `₹${Math.round(amount).toLocaleString('en-IN')}`;
 }
 
-function cleanMarkdownForSpeech(text?: string): string {
+export function cleanMarkdownForSpeech(text?: string): string {
   if (!text) return '';
   return text
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/\*\*(.*?)\*\*/g, '$1')
     .replace(/\*(.*?)\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    // Drop standalone orphan list markers like "1.", "2.", "-", "•"
+    .replace(/^\s*(?:\d+[.)]|[-•*])\s*$/gm, '')
+    // Strip leading markdown headers/bullets while preserving text
     .replace(/^[#>*•\-]+\s*/gm, '')
+    .replace(/^\s*\d+[.)]\s+/gm, '')
+    .replace(/\r?\n+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-function extractShortTakeaway(reply: string | undefined, maxChars: number): string {
-  const cleaned = cleanMarkdownForSpeech(reply);
-  if (!cleaned) return '';
+function splitOversizedSegment(segment: string, maxChars: number): string[] {
+  const trimmed = segment.trim();
+  if (!trimmed) return [];
+  if (trimmed.length <= maxChars) return [trimmed];
+
+  // Try splitting on clause boundaries first
+  const clauses = trimmed
+    .split(/(?<=[,;:\u2014\u2013])\s+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  if (clauses.length > 1) {
+    const out: string[] = [];
+    let current = '';
+    for (const clause of clauses) {
+      if (clause.length > maxChars) {
+        if (current) {
+          out.push(current);
+          current = '';
+        }
+        out.push(...splitByWords(clause, maxChars));
+        continue;
+      }
+      const candidate = current ? `${current} ${clause}` : clause;
+      if (candidate.length <= maxChars) {
+        current = candidate;
+      } else {
+        if (current) out.push(current);
+        current = clause;
+      }
+    }
+    if (current) out.push(current);
+    return out;
+  }
+
+  return splitByWords(trimmed, maxChars);
+}
+
+function splitByWords(text: string, maxChars: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    if (word.length > maxChars) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      for (let i = 0; i < word.length; i += maxChars) {
+        chunks.push(word.slice(i, i + maxChars));
+      }
+      continue;
+    }
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxChars) {
+      current = candidate;
+    } else {
+      if (current) chunks.push(current);
+      current = word;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+/**
+ * Splits long text into sentence-aligned chunks each <= maxChunkChars so TTS
+ * providers receive natural phrasing without truncating the answer.
+ */
+export function splitTextIntoSpeechChunks(
+  text: string,
+  maxChunkChars: number = DEFAULT_TTS_CHUNK_MAX_CHARS
+): string[] {
+  const cleaned = cleanMarkdownForSpeech(text);
+  if (!cleaned) return [];
+  const limit = Math.max(80, maxChunkChars);
+  if (cleaned.length <= limit) return [cleaned];
 
   const sentences = cleaned
     .split(/(?<=[.!?।])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
 
-  let result = '';
+  const chunks: string[] = [];
+  let current = '';
+
   for (const sentence of sentences) {
-    const candidate = result ? `${result} ${sentence}` : sentence;
-    if (candidate.length > maxChars) {
-      if (!result) {
-        return `${sentence.slice(0, Math.max(0, maxChars - 3)).trim()}...`;
+    if (sentence.length > limit) {
+      if (current) {
+        chunks.push(current);
+        current = '';
       }
-      break;
+      chunks.push(...splitOversizedSegment(sentence, limit));
+      continue;
     }
-    result = candidate;
-    if (result.length >= maxChars * 0.75) break;
-  }
-  return result;
-}
 
-function capSummaryLength(parts: string[], maxLength = 440): string {
-  const joined = parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-  if (joined.length <= maxLength) return joined;
-
-  // Keep the first (figures) sentence intact and trim the trailing takeaway if needed
-  if (parts.length > 1 && parts[0].length < maxLength - 15) {
-    const remaining = maxLength - parts[0].length - 4;
-    const tail = parts.slice(1).join(' ').slice(0, remaining).trim();
-    const cleanTail = tail.replace(/\s+\S*$/, '').trim() || tail;
-    return `${parts[0]} ${cleanTail}...`;
+    const candidate = current ? `${current} ${sentence}` : sentence;
+    if (candidate.length <= limit) {
+      current = candidate;
+    } else {
+      if (current) chunks.push(current);
+      current = sentence;
+    }
   }
 
-  return `${joined.slice(0, maxLength - 3).trim()}...`;
+  if (current) chunks.push(current);
+  return chunks;
 }
 
+/**
+ * Builds the FULL spoken text for a business advisor reply (no 440-char truncation).
+ */
 export function buildBusinessAdvisorSpeechSummary(input: BusinessSpeechSummaryInput): string {
   const lang = normalizeLanguage(input.language);
   const district = (input.district || 'Warangal').trim();
@@ -150,11 +286,14 @@ export function buildBusinessAdvisorSpeechSummary(input: BusinessSpeechSummaryIn
     lead = `For ${category} in ${district} with ${capitalStr} capital${pricing ? `, recommended pricing is ${pricing}` : ''}.`;
   }
 
-  const maxTakeaway = Math.max(90, 420 - lead.length);
-  const takeaway = extractShortTakeaway(input.reply, maxTakeaway);
-  return capSummaryLength([lead, takeaway], 440);
+  const fullReply = cleanMarkdownForSpeech(input.reply);
+  if (!fullReply) return lead;
+  return `${lead} ${fullReply}`.replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * Builds the FULL spoken text for a finance advisor reply (no 440-char truncation).
+ */
 export function buildFinanceAdvisorSpeechSummary(input: FinanceSpeechSummaryInput): string {
   const lang = normalizeLanguage(input.language);
   const scheme = (input.schemeName || 'MUDRA Loan').trim();
@@ -162,7 +301,8 @@ export function buildFinanceAdvisorSpeechSummary(input: FinanceSpeechSummaryInpu
   const loanStr = formatInr(input.loanAmount ?? 0);
   const marginStr = formatInr(input.requiredMargin ?? 0);
   const emiStr = formatInr(input.quarterlyEmi ?? 0);
-  const shortfallVal = typeof input.marginShortfall === 'number' && input.marginShortfall > 0 ? input.marginShortfall : 0;
+  const shortfallVal =
+    typeof input.marginShortfall === 'number' && input.marginShortfall > 0 ? input.marginShortfall : 0;
   const shortfallStr = shortfallVal > 0 ? formatInr(shortfallVal) : '';
 
   let lead = '';
@@ -174,9 +314,9 @@ export function buildFinanceAdvisorSpeechSummary(input: FinanceSpeechSummaryInpu
     lead = `${scheme}: project cost ${costStr}, loan ${loanStr}, required margin ${marginStr}${shortfallStr ? ` (shortfall ${shortfallStr})` : ''}, quarterly EMI ${emiStr}.`;
   }
 
-  const maxTakeaway = Math.max(70, 420 - lead.length);
-  const takeaway = extractShortTakeaway(input.reply, maxTakeaway);
-  return capSummaryLength([lead, takeaway], 440);
+  const fullReply = cleanMarkdownForSpeech(input.reply);
+  if (!fullReply) return lead;
+  return `${lead} ${fullReply}`.replace(/\s+/g, ' ').trim();
 }
 
 function getBcp47Tag(lang: TtsLanguage): string {
@@ -195,136 +335,395 @@ function pickMatchingVoice(voices: SpeechSynthesisVoice[], targetLang: string): 
   );
 }
 
-export async function speakTextWithGeminiFallback(options: SpeakTextOptions): Promise<SpeakTextResult> {
-  const text = (options.text || '').trim();
-  const lang = normalizeLanguage(options.language);
-  const onEnd = options.onEnd;
+function isAutoplayBlockedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; message?: string };
+  if (e.name === 'NotAllowedError') return true;
+  if (typeof e.message === 'string' && /notallowed|autoplay|user.*interact|gesture/i.test(e.message)) {
+    return true;
+  }
+  return false;
+}
 
-  stopActiveTtsPlayback();
+function mapServerProvider(provider?: string): TtsProvider {
+  if (provider === 'elevenlabs') return 'elevenlabs';
+  if (provider === 'sarvam') return 'sarvam';
+  return 'Gemini TTS';
+}
 
-  if (!text) {
-    onEnd?.();
-    return { provider: 'text-only', stop: () => {} };
+async function fetchOrGetCachedChunk(
+  chunkText: string,
+  lang: TtsLanguage,
+  headers?: Record<string, string>
+): Promise<CachedTtsChunk | null> {
+  const cacheKey = buildCacheKey(lang, chunkText);
+  const cached = ttsAudioCache.get(cacheKey);
+  if (cached) {
+    return cached;
   }
 
-  // 1. Try server-side Gemini 3.8 TTS
   try {
     const res = await fetch('/api/voice/tts', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(options.headers || {}),
+        ...(headers || {}),
       },
-      body: JSON.stringify({ text, language: lang }),
+      body: JSON.stringify({ text: chunkText, language: lang }),
     });
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.success === true && typeof data?.audioBase64 === 'string' && data.audioBase64.length > 0) {
-        if (typeof Audio !== 'undefined') {
-          const mimeType = data.mimeType || 'audio/wav';
-          const audio = new Audio(`data:${mimeType};base64,${data.audioBase64}`);
-          let stopped = false;
+    if (!res.ok) return null;
+    const data = await res.json();
+    const audioBase64 =
+      typeof data?.audioBase64 === 'string' && data.audioBase64.length > 0
+        ? data.audioBase64
+        : typeof data?.audio_base64 === 'string' && data.audio_base64.length > 0
+          ? data.audio_base64
+          : null;
 
-          const stop = () => {
-            if (stopped) return;
-            stopped = true;
-            try {
-              audio.pause();
-              audio.currentTime = 0;
-            } catch {
-              // Ignore audio stop errors
-            }
-            if (activeStopHandler === stop) {
-              activeStopHandler = null;
-            }
-          };
-
-          audio.onended = () => {
-            if (activeStopHandler === stop) {
-              activeStopHandler = null;
-            }
-            if (!stopped) onEnd?.();
-          };
-          audio.onerror = () => {
-            if (activeStopHandler === stop) {
-              activeStopHandler = null;
-            }
-            if (!stopped) onEnd?.();
-          };
-
-          activeStopHandler = stop;
-          try {
-            await audio.play();
-            return { provider: 'Gemini TTS', stop };
-          } catch {
-            stop();
-            // Fall through to browser speechSynthesis if audio.play() is blocked
-          }
-        }
-      }
+    if (data?.success === true && audioBase64) {
+      const mimeType = typeof data.mimeType === 'string' && data.mimeType ? data.mimeType : 'audio/mpeg';
+      const entry: CachedTtsChunk = {
+        dataUrl: `data:${mimeType};base64,${audioBase64}`,
+        mimeType,
+        provider: mapServerProvider(data.provider),
+      };
+      ttsAudioCache.set(cacheKey, entry);
+      return entry;
     }
   } catch {
-    // Fall through to browser speechSynthesis
+    return null;
   }
 
-  // 2. Fallback: Browser window.speechSynthesis
-  if (
-    typeof window !== 'undefined' &&
-    'speechSynthesis' in window &&
-    typeof SpeechSynthesisUtterance !== 'undefined'
-  ) {
+  return null;
+}
+
+export async function speakTextWithGeminiFallback(options: SpeakTextOptions): Promise<SpeakTextResult> {
+  const lang = normalizeLanguage(options.language);
+  const chunks = splitTextIntoSpeechChunks(
+    options.text || '',
+    options.maxChunkChars ?? DEFAULT_TTS_CHUNK_MAX_CHARS
+  );
+  const onEnd = options.onEnd;
+  const onStateChange = options.onStateChange;
+
+  stopActiveTtsPlayback();
+
+  let currentState: TtsPlaybackState = 'idle';
+  let currentProvider: TtsProvider = 'text-only';
+  let currentMessage: string | undefined;
+  let currentChunkIndex = 0;
+  let stopped = false;
+  let paused = false;
+  let activeAudio: HTMLAudioElement | null = null;
+  let usingBrowserTts = false;
+  let runToken = 0;
+
+  const emitState = (state: TtsPlaybackState, detail?: string) => {
+    currentState = state;
+    if (detail !== undefined) currentMessage = detail;
+    onStateChange?.(state, detail);
+  };
+
+  const cleanupCurrentAudio = () => {
+    if (activeAudio) {
+      try {
+        activeAudio.onended = null;
+        activeAudio.onerror = null;
+        activeAudio.pause();
+        activeAudio.currentTime = 0;
+      } catch {
+        // Ignore cleanup errors
+      }
+      activeAudio = null;
+    }
+  };
+
+  const stop = () => {
+    stopped = true;
+    paused = false;
+    runToken += 1;
+    cleanupCurrentAudio();
+    if (usingBrowserTts && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore cancel errors
+      }
+    }
+    usingBrowserTts = false;
+    if (activeStopHandler === stop) {
+      activeStopHandler = null;
+    }
+    if (activeController === controller) {
+      activeController = null;
+    }
+    if (currentState !== 'idle') {
+      emitState('idle');
+    }
+  };
+
+  const pause = () => {
+    if (stopped) return;
+    if (activeAudio && !activeAudio.paused) {
+      paused = true;
+      try {
+        activeAudio.pause();
+      } catch {
+        // Ignore pause errors
+      }
+      emitState('paused');
+      return;
+    }
+    if (usingBrowserTts && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      paused = true;
+      try {
+        window.speechSynthesis.pause();
+      } catch {
+        // Ignore pause errors
+      }
+      emitState('paused');
+    }
+  };
+
+  const playBrowserFallback = async (startIndex: number, token: number): Promise<void> => {
+    if (
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window) ||
+      typeof SpeechSynthesisUtterance === 'undefined'
+    ) {
+      currentProvider = 'text-only';
+      emitState('no_voice', NO_VOICE_HONEST_MESSAGE);
+      onEnd?.();
+      return;
+    }
+
+    const synth = window.speechSynthesis;
+    const targetLang = getBcp47Tag(lang);
+    const voices = synth.getVoices ? synth.getVoices() : [];
+    const matchedVoice = pickMatchingVoice(voices, targetLang);
+
+    // Strict language honesty: NEVER read Telugu/Hindi (or any missing language)
+    // in an unrelated/English fallback voice.
+    if (!matchedVoice) {
+      currentProvider = 'text-only';
+      emitState('no_voice', NO_VOICE_HONEST_MESSAGE);
+      onEnd?.();
+      return;
+    }
+
     try {
-      const synth = window.speechSynthesis;
       synth.cancel();
+    } catch {
+      // Ignore cancel errors
+    }
 
-      const targetLang = getBcp47Tag(lang);
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = targetLang;
-      utterance.rate = 0.98;
+    usingBrowserTts = true;
+    currentProvider = 'browser-tts';
+    emitState('playing');
 
-      const voices = synth.getVoices ? synth.getVoices() : [];
-      const matchedVoice = pickMatchingVoice(voices, targetLang);
-      if (matchedVoice) {
+    for (let i = startIndex; i < chunks.length; i++) {
+      if (stopped || token !== runToken) return;
+      currentChunkIndex = i;
+
+      const chunkResult = await new Promise<'ended' | 'error'>((resolve) => {
+        const utterance = new SpeechSynthesisUtterance(chunks[i]);
+        utterance.lang = targetLang;
         utterance.voice = matchedVoice;
+        utterance.rate = 0.98;
+        utterance.onend = () => resolve('ended');
+        utterance.onerror = () => resolve('error');
+        try {
+          synth.speak(utterance);
+        } catch {
+          resolve('error');
+        }
+      });
+
+      if (stopped || token !== runToken) return;
+      if (chunkResult === 'error') {
+        usingBrowserTts = false;
+        emitState('error', 'Unable to play speech on this device.');
+        onEnd?.();
+        return;
+      }
+    }
+
+    usingBrowserTts = false;
+    if (activeStopHandler === stop) activeStopHandler = null;
+    if (activeController === controller) activeController = null;
+    emitState('idle');
+    onEnd?.();
+  };
+
+  const runPlaybackFrom = async (startIndex: number): Promise<void> => {
+    if (chunks.length === 0) {
+      emitState('idle');
+      onEnd?.();
+      return;
+    }
+
+    stopped = false;
+    paused = false;
+    const token = ++runToken;
+    activeStopHandler = stop;
+    activeController = controller;
+
+    emitState('loading');
+
+    // Fetch/cache server chunks first sequentially as needed.
+    // 1. Server API order: ElevenLabs -> Sarvam (handled by /api/voice/tts)
+    // 2. If server audio unavailable, fall back to browser speechSynthesis with strict language check.
+    for (let i = startIndex; i < chunks.length; i++) {
+      if (stopped || token !== runToken) return;
+      currentChunkIndex = i;
+
+      const cachedOrFetched = await fetchOrGetCachedChunk(chunks[i], lang, options.headers);
+      if (stopped || token !== runToken) return;
+
+      if (!cachedOrFetched) {
+        // Server TTS returned no audio (browser_text fallback or offline/error)
+        cleanupCurrentAudio();
+        await playBrowserFallback(i, token);
+        return;
       }
 
-      let stopped = false;
-      const stop = () => {
-        if (stopped) return;
-        stopped = true;
-        try {
-          synth.cancel();
-        } catch {
-          // Ignore cancel errors
-        }
-        if (activeStopHandler === stop) {
-          activeStopHandler = null;
-        }
-      };
+      currentProvider = cachedOrFetched.provider;
 
-      utterance.onend = () => {
-        if (activeStopHandler === stop) {
-          activeStopHandler = null;
-        }
-        if (!stopped) onEnd?.();
-      };
-      utterance.onerror = () => {
-        if (activeStopHandler === stop) {
-          activeStopHandler = null;
-        }
-        if (!stopped) onEnd?.();
-      };
+      if (typeof Audio === 'undefined') {
+        await playBrowserFallback(i, token);
+        return;
+      }
 
-      activeStopHandler = stop;
-      synth.speak(utterance);
-      return { provider: 'browser-tts', stop };
-    } catch {
-      // Fall through to text-only
+      cleanupCurrentAudio();
+      const audio = new Audio(cachedOrFetched.dataUrl);
+      activeAudio = audio;
+
+      const playOutcome = await new Promise<'ended' | 'autoplay_blocked' | 'error'>((resolve) => {
+        audio.onended = () => resolve('ended');
+        audio.onerror = () => resolve('error');
+
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => {
+              if (!stopped && token === runToken && !paused) {
+                emitState('playing');
+              }
+            })
+            .catch((err) => {
+              if (isAutoplayBlockedError(err)) {
+                resolve('autoplay_blocked');
+              } else {
+                resolve('error');
+              }
+            });
+        } else {
+          emitState('playing');
+        }
+      });
+
+      if (stopped || token !== runToken) return;
+
+      if (playOutcome === 'autoplay_blocked') {
+        cleanupCurrentAudio();
+        emitState('autoplay_blocked', 'Tap Listen to start audio playback.');
+        return;
+      }
+
+      if (playOutcome === 'error') {
+        cleanupCurrentAudio();
+        await playBrowserFallback(i, token);
+        return;
+      }
     }
+
+    cleanupCurrentAudio();
+    if (activeStopHandler === stop) activeStopHandler = null;
+    if (activeController === controller) activeController = null;
+    emitState('idle');
+    onEnd?.();
+  };
+
+  const play = async (): Promise<void> => {
+    if (currentState === 'paused') {
+      await resume();
+      return;
+    }
+    await runPlaybackFrom(currentState === 'autoplay_blocked' ? currentChunkIndex : 0);
+  };
+
+  const resume = async (): Promise<void> => {
+    if (stopped) {
+      await runPlaybackFrom(currentChunkIndex);
+      return;
+    }
+    if (activeAudio && activeAudio.paused && paused) {
+      paused = false;
+      try {
+        await activeAudio.play();
+        emitState('playing');
+      } catch (err) {
+        if (isAutoplayBlockedError(err)) {
+          emitState('autoplay_blocked', 'Tap Listen to start audio playback.');
+        } else {
+          emitState('error', 'Unable to resume audio playback.');
+        }
+      }
+      return;
+    }
+    if (usingBrowserTts && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      paused = false;
+      try {
+        window.speechSynthesis.resume();
+        emitState('playing');
+      } catch {
+        emitState('error', 'Unable to resume speech playback.');
+      }
+      return;
+    }
+    await runPlaybackFrom(currentChunkIndex);
+  };
+
+  const replay = async (): Promise<void> => {
+    cleanupCurrentAudio();
+    if (usingBrowserTts && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+      usingBrowserTts = false;
+    }
+    currentChunkIndex = 0;
+    await runPlaybackFrom(0);
+  };
+
+  const controller: SpeakTextResult = {
+    get provider() {
+      return currentProvider;
+    },
+    get state() {
+      return currentState;
+    },
+    get message() {
+      return currentMessage;
+    },
+    chunksCount: chunks.length,
+    play,
+    pause,
+    resume,
+    stop,
+    replay,
+  };
+
+  if (chunks.length === 0) {
+    emitState('idle');
+    onEnd?.();
+    return controller;
   }
 
-  // 3. Clean text-only fallback (no error thrown)
-  onEnd?.();
-  return { provider: 'text-only', stop: () => {} };
+  // Start playback immediately; handle chunk streaming in sequence so first chunk begins quickly.
+  await runPlaybackFrom(0);
+  return controller;
 }

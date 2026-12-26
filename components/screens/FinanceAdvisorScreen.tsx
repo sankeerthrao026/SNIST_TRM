@@ -36,9 +36,12 @@ import {
 import {
   buildFinanceAdvisorSpeechSummary,
   getTtsAutoPlayPreference,
+  NO_VOICE_HONEST_MESSAGE,
   setTtsAutoPlayPreference,
   speakTextWithGeminiFallback,
+  SpeakTextResult,
   stopActiveTtsPlayback,
+  TtsPlaybackState,
 } from '@/lib/voice/tts';
 import {
   Calculator,
@@ -75,6 +78,9 @@ import {
   Volume2,
   VolumeX,
   Square,
+  Pause,
+  Play,
+  RotateCcw,
   Loader2,
 } from 'lucide-react';
 
@@ -204,14 +210,17 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>(language === 'te' ? 'te' : 'en');
   const [voiceError, setVoiceError] = useState<string | null>(null);
-  const [autoPlayVoice, setAutoPlayVoice] = useState<boolean>(false);
+  const [autoPlayVoice, setAutoPlayVoice] = useState<boolean>(true);
   const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
   const [loadingTtsMsgId, setLoadingTtsMsgId] = useState<string | null>(null);
+  const [ttsState, setTtsState] = useState<TtsPlaybackState>('idle');
+  const [ttsNotice, setTtsNotice] = useState<string | null>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const voiceControllerRef = useRef<SpeechController | null>(null);
   const activeTtsStopRef = useRef<(() => void) | null>(null);
-  const autoPlayVoiceRef = useRef<boolean>(false);
+  const activeTtsControllerRef = useRef<SpeakTextResult | null>(null);
+  const autoPlayVoiceRef = useRef<boolean>(true);
   const lastInjectedHandoffIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -276,6 +285,10 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
         voiceControllerRef.current = null;
       }
       stopActiveSpeechRecognition();
+      if (activeTtsControllerRef.current) {
+        activeTtsControllerRef.current.stop();
+        activeTtsControllerRef.current = null;
+      }
       if (activeTtsStopRef.current) {
         activeTtsStopRef.current();
         activeTtsStopRef.current = null;
@@ -285,6 +298,10 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   }, []);
 
   const stopTts = () => {
+    if (activeTtsControllerRef.current) {
+      activeTtsControllerRef.current.stop();
+      activeTtsControllerRef.current = null;
+    }
     if (activeTtsStopRef.current) {
       activeTtsStopRef.current();
       activeTtsStopRef.current = null;
@@ -292,7 +309,14 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
     stopActiveTtsPlayback();
     setPlayingMsgId(null);
     setLoadingTtsMsgId(null);
+    setTtsState('idle');
+    setTtsNotice(null);
   };
+
+  // Stop speech playback immediately whenever app language switches
+  useEffect(() => {
+    stopTts();
+  }, [language]);
 
   const toggleAutoPlayVoice = () => {
     const next = !autoPlayVoice;
@@ -304,9 +328,18 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
     }
   };
 
-  const playMessageSummary = async (msg: AdvisorChatMessage) => {
+  const playMessageSummary = async (msg: AdvisorChatMessage, forceReplay = false) => {
+    if (forceReplay && playingMsgId === msg.id && activeTtsControllerRef.current) {
+      setTtsNotice(null);
+      await activeTtsControllerRef.current.replay();
+      return;
+    }
+
     stopTts();
+    setPlayingMsgId(msg.id);
     setLoadingTtsMsgId(msg.id);
+    setTtsState('loading');
+    setTtsNotice(null);
     try {
       const summary = buildFinanceAdvisorSpeechSummary({
         reply: msg.content,
@@ -323,19 +356,78 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
         text: summary,
         language,
         headers,
+        onStateChange: (nextState, detail) => {
+          setTtsState(nextState);
+          if (nextState === 'loading') {
+            setLoadingTtsMsgId(msg.id);
+            setPlayingMsgId(msg.id);
+          } else {
+            setLoadingTtsMsgId((curr) => (curr === msg.id ? null : curr));
+          }
+          if (nextState === 'no_voice') {
+            setTtsNotice(detail || NO_VOICE_HONEST_MESSAGE);
+          } else if (nextState === 'autoplay_blocked') {
+            setTtsNotice(
+              isTe
+                ? 'ఆటో-ప్లే ఆపబడింది. వినడానికి "వినండి" నొక్కండి.'
+                : isHi
+                  ? 'ऑटो-प्ले रुका है। सुनने के लिए "सुनें" दबाएं।'
+                  : 'Auto-play blocked by browser. Tap Listen to play.'
+            );
+          } else if (nextState === 'error') {
+            setTtsNotice(
+              detail ||
+                (isTe
+                  ? 'ఆడియో ప్లే చేయడంలో సమస్య.'
+                  : isHi
+                    ? 'ऑडियो चलाने में समस्या।'
+                    : 'Unable to play audio.')
+            );
+          } else if (nextState === 'playing' || nextState === 'paused') {
+            setTtsNotice(null);
+            setPlayingMsgId(msg.id);
+          }
+        },
         onEnd: () => {
+          setLoadingTtsMsgId((curr) => (curr === msg.id ? null : curr));
           setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
           activeTtsStopRef.current = null;
         },
       });
+      activeTtsControllerRef.current = playback;
+      activeTtsStopRef.current = playback.stop;
       setLoadingTtsMsgId(null);
-      if (playback.provider !== 'text-only') {
-        activeTtsStopRef.current = playback.stop;
+      if (playback.state === 'no_voice') {
+        setTtsState('no_voice');
+        setTtsNotice(playback.message || NO_VOICE_HONEST_MESSAGE);
         setPlayingMsgId(msg.id);
+      } else if (playback.state === 'autoplay_blocked') {
+        setTtsState('autoplay_blocked');
+        setPlayingMsgId(msg.id);
+      } else if (playback.provider === 'text-only' && playback.state === 'idle') {
+        setPlayingMsgId(null);
       }
     } catch {
       setLoadingTtsMsgId(null);
       setPlayingMsgId(null);
+      setTtsState('error');
+    }
+  };
+
+  const handlePauseOrResumeTts = async (msg: AdvisorChatMessage) => {
+    const controller = activeTtsControllerRef.current;
+    if (!controller || playingMsgId !== msg.id) {
+      await playMessageSummary(msg);
+      return;
+    }
+    if (ttsState === 'playing') {
+      controller.pause();
+    } else if (ttsState === 'paused') {
+      await controller.resume();
+    } else if (ttsState === 'autoplay_blocked') {
+      await controller.play();
+    } else {
+      await controller.replay();
     }
   };
 
@@ -599,6 +691,8 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   // 3. Fall back to browser SpeechRecognition if MediaRecorder is unsupported or server fails
   const handleVoiceInput = async () => {
     setVoiceError(null);
+    // Stop spoken playback immediately when the user starts speaking
+    stopTts();
 
     // If already listening, stop recording / recognition
     if (isListening) {
@@ -1019,15 +1113,39 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
                   type="button"
                   onClick={toggleAutoPlayVoice}
                   aria-pressed={autoPlayVoice}
-                  title={isTe ? 'వాయిస్ ఆటో-ప్లే టోగుల్' : 'Toggle automatic voice playback for replies'}
-                  className={`inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer border ${
+                  title={
                     autoPlayVoice
-                      ? 'bg-primary/15 text-primary border-primary/40 font-semibold'
+                      ? isTe
+                        ? 'ఆటో-ప్లే మ్యూట్ చేయండి'
+                        : isHi
+                          ? 'ऑटो-प्ले म्यूट करें'
+                          : 'Mute automatic voice playback'
+                      : isTe
+                        ? 'ఆటో-ప్లే అన్‌మ్యూట్ చేయండి'
+                        : isHi
+                          ? 'ऑटो-प्ले अनम्यूट करें'
+                          : 'Unmute automatic voice playback'
+                  }
+                  className={`inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg transition-colors cursor-pointer border font-semibold ${
+                    autoPlayVoice
+                      ? 'bg-primary/15 text-primary border-primary/40 hover:bg-primary/20'
                       : 'text-muted-foreground hover:text-foreground hover:bg-muted border-border/60'
                   }`}
                 >
                   {autoPlayVoice ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
-                  <span className="hidden sm:inline">{isTe ? 'ఆటో-ప్లే' : 'Auto-play'}</span>
+                  <span>
+                    {autoPlayVoice
+                      ? isTe
+                        ? 'మ్యూట్'
+                        : isHi
+                          ? 'म्यूट'
+                          : 'Mute'
+                      : isTe
+                        ? 'అన్‌మ్యూట్'
+                        : isHi
+                          ? 'अनम्यूट'
+                          : 'Unmute'}
+                  </span>
                 </button>
                 <Button
                   variant="outline"
@@ -1080,58 +1198,136 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
                   >
                     {msg.role === 'assistant' && !msg.isError && (() => {
                       const p = msg.providerUsed || adviceData?.providerUsed || 'Offline rules';
+                      const isActiveMsg = playingMsgId === msg.id;
+                      const isMsgLoading = loadingTtsMsgId === msg.id || (isActiveMsg && ttsState === 'loading');
+                      const isMsgPlaying = isActiveMsg && ttsState === 'playing';
+                      const isMsgPaused = isActiveMsg && ttsState === 'paused';
+                      const isMsgBlocked = isActiveMsg && ttsState === 'autoplay_blocked';
+                      const isMsgNoVoice = isActiveMsg && ttsState === 'no_voice';
                       return (
                         <>
-                          <div className="flex items-center gap-2 mb-1.5 pb-1.5 border-b border-border/40">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
-                              {isTe ? 'ఆర్థిక సలహాదారు' : isHi ? 'वित्तीय सलाहकार' : 'Ask Advisor'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                playingMsgId === msg.id ? stopTts() : void playMessageSummary(msg)
-                              }
-                              disabled={loadingTtsMsgId === msg.id}
-                              title={
-                                playingMsgId === msg.id
-                                  ? isTe
-                                    ? 'ఆపండి'
-                                    : isHi
-                                      ? 'रोकें'
-                                      : 'Stop voice'
-                                  : isTe
-                                    ? 'వినండి'
-                                    : isHi
-                                      ? 'सुनें'
-                                      : 'Play summary'
-                              }
-                              className={`ml-auto inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
-                                playingMsgId === msg.id
-                                  ? 'bg-destructive/10 text-destructive border-destructive/30 hover:bg-destructive/20'
-                                  : 'bg-primary/10 text-primary border-primary/25 hover:bg-primary/20'
-                              }`}
-                            >
-                              {loadingTtsMsgId === msg.id ? (
-                                <Loader2 className="size-2.5 animate-spin" />
-                              ) : playingMsgId === msg.id ? (
-                                <Square className="size-2.5 fill-current" />
-                              ) : (
-                                <Volume2 className="size-2.5" />
-                              )}
-                              <span>
-                                {playingMsgId === msg.id
-                                  ? isTe
-                                    ? 'ఆపు'
-                                    : isHi
-                                      ? 'रोकें'
-                                      : 'Stop'
-                                  : isTe
-                                    ? 'వినండి'
-                                    : isHi
-                                      ? 'सुनें'
-                                      : 'Play'}
+                          <div className="mb-2 pb-2 border-b border-border/40 space-y-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                                {isTe ? 'ఆర్థిక సలహాదారు' : isHi ? 'वित्तीय सलाहकार' : 'Ask Advisor'}
                               </span>
-                            </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isMsgPlaying || isMsgPaused || isMsgBlocked
+                                    ? void handlePauseOrResumeTts(msg)
+                                    : void playMessageSummary(msg)
+                                }
+                                disabled={isMsgLoading}
+                                aria-label={
+                                  isMsgPlaying
+                                    ? isTe
+                                      ? 'పాజ్'
+                                      : isHi
+                                        ? 'रोकें'
+                                        : 'Pause'
+                                    : isMsgPaused
+                                      ? isTe
+                                        ? 'కొనసాగించు'
+                                        : isHi
+                                          ? 'जारी रखें'
+                                          : 'Resume'
+                                      : isTe
+                                        ? 'వినండి'
+                                        : isHi
+                                          ? 'सुनें'
+                                          : 'Listen'
+                                }
+                                className={`inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                                  isMsgBlocked
+                                    ? 'bg-amber-500 text-white border-amber-600 ring-4 ring-amber-500/30 animate-pulse shadow-sm'
+                                    : isMsgPlaying
+                                      ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                                      : 'bg-primary/10 text-primary border-primary/30 hover:bg-primary/20'
+                                }`}
+                              >
+                                {isMsgLoading ? (
+                                  <Loader2 className="size-3.5 animate-spin" />
+                                ) : isMsgPlaying ? (
+                                  <Pause className="size-3.5" />
+                                ) : isMsgPaused ? (
+                                  <Play className="size-3.5 fill-current" />
+                                ) : (
+                                  <Volume2 className="size-3.5" />
+                                )}
+                                <span>
+                                  {isMsgLoading
+                                    ? isTe
+                                      ? 'లోడ్ అవుతోంది…'
+                                      : isHi
+                                        ? 'लोड हो रहा है…'
+                                        : 'Loading…'
+                                    : isMsgPlaying
+                                      ? isTe
+                                        ? 'పాజ్'
+                                        : isHi
+                                          ? 'रोकें'
+                                          : 'Pause'
+                                      : isMsgPaused
+                                        ? isTe
+                                          ? 'కొనసాగించు'
+                                          : isHi
+                                            ? 'जारी रखें'
+                                            : 'Resume'
+                                        : isMsgBlocked
+                                          ? isTe
+                                            ? 'వినడానికి నొక్కండి'
+                                            : isHi
+                                              ? 'सुनने के लिए दबाएं'
+                                              : 'Listen now'
+                                          : isTe
+                                            ? 'వినండి'
+                                            : isHi
+                                              ? 'सुनें'
+                                              : 'Listen'}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => void playMessageSummary(msg, true)}
+                                disabled={isMsgLoading}
+                                aria-label={isTe ? 'మళ్ళీ వినండి' : isHi ? 'फिर सुनें' : 'Replay'}
+                                className="inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 rounded-xl border border-border/70 bg-background text-xs font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                <RotateCcw className="size-3.5 text-primary" />
+                                <span>{isTe ? 'మళ్ళీ వినండి' : isHi ? 'फिर सुनें' : 'Replay'}</span>
+                              </button>
+
+                              {(isMsgPlaying || isMsgPaused) && (
+                                <button
+                                  type="button"
+                                  onClick={stopTts}
+                                  aria-label={isTe ? 'ఆపు' : isHi ? 'बंद करें' : 'Stop'}
+                                  className="inline-flex items-center gap-1 min-h-9 px-2.5 py-1.5 rounded-xl border border-destructive/30 bg-destructive/10 text-destructive text-xs font-semibold hover:bg-destructive/20 transition-colors cursor-pointer"
+                                >
+                                  <Square className="size-3 fill-current" />
+                                  <span>{isTe ? 'ఆపు' : isHi ? 'बंद' : 'Stop'}</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {isActiveMsg && ttsNotice && (
+                              <p
+                                role="status"
+                                className={`text-[11px] font-medium px-2.5 py-1.5 rounded-lg border ${
+                                  isMsgNoVoice
+                                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+                                    : isMsgBlocked
+                                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-950 dark:text-amber-100'
+                                      : 'border-destructive/30 bg-destructive/10 text-destructive'
+                                }`}
+                              >
+                                {ttsNotice}
+                              </p>
+                            )}
                           </div>
                           <SimpleAdvisorReply
                             text={msg.content}
