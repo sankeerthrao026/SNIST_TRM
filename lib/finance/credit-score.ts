@@ -16,6 +16,7 @@ import autoTable from 'jspdf-autotable';
 import { LogbookEntry } from '@/lib/firebase/logbook';
 import { formatDisplayDateToIso, formatIsoToDisplayDate, getTodayDisplayDate } from '@/lib/utils/date';
 import { formatINR } from '@/lib/utils/currency';
+import { entryAffectsPnL, entryAffectsCash } from '@/lib/voice/transaction-types';
 
 export interface CreditScoreComponents {
   // 1. Logging habit & discipline (30%)
@@ -192,6 +193,7 @@ export function evaluateProfitStability(entries: LogbookEntry[]): {
   let totalExpenses = 0;
 
   for (const e of entries) {
+    if (!entryAffectsPnL(e)) continue;
     const amt = Math.abs(Number(e.amount) || 0);
     if (e.type === 'income') totalIncome += amt;
     else totalExpenses += amt;
@@ -217,8 +219,8 @@ export function evaluateProfitStability(entries: LogbookEntry[]): {
     const firstHalf = sorted.slice(0, mid);
     const secondHalf = sorted.slice(mid);
 
-    const net1 = firstHalf.reduce((s, e) => s + (e.type === 'income' ? e.amount : -e.amount), 0);
-    const net2 = secondHalf.reduce((s, e) => s + (e.type === 'income' ? e.amount : -e.amount), 0);
+    const net1 = firstHalf.reduce((s, e) => s + (entryAffectsPnL(e) ? (e.type === 'income' ? e.amount : -e.amount) : 0), 0);
+    const net2 = secondHalf.reduce((s, e) => s + (entryAffectsPnL(e) ? (e.type === 'income' ? e.amount : -e.amount) : 0), 0);
 
     if (net1 > 0 && net2 > 0) {
       baseScore = Math.min(100, baseScore + 5); // Consistent surplus in both halves
@@ -261,22 +263,27 @@ export function evaluateExpenseDiscipline(
 } {
   let totalIncome = 0;
   let totalExpenses = 0;
+  let cashNet = 0;
 
   for (const e of entries) {
     const amt = Math.abs(Number(e.amount) || 0);
-    if (e.type === 'income') totalIncome += amt;
-    else totalExpenses += amt;
+    if (entryAffectsPnL(e)) {
+      if (e.type === 'income') totalIncome += amt;
+      else totalExpenses += amt;
+    }
+    if (entryAffectsCash(e)) {
+      cashNet += e.type === 'income' ? amt : -amt;
+    }
   }
 
   const expenseRatioPct = totalIncome > 0
     ? Math.round((totalExpenses / totalIncome) * 100)
     : (totalExpenses > 0 ? 100 : 0);
 
-  // Available cash & daily burn calculation
-  const cumulativeNet = totalIncome - totalExpenses;
+  // Available cash & daily burn calculation (cash-affecting entries only for liquidity buffer)
   const availableCash = typeof availableCashOverride === 'number'
     ? availableCashOverride
-    : Math.max(0, cumulativeNet);
+    : Math.max(0, cashNet);
 
   const dailyBurn = totalExpenses > 0 ? Math.round(totalExpenses / 30) : 0;
   const runwayDays = dailyBurn > 0 ? Math.round(availableCash / dailyBurn) : 999;

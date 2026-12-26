@@ -59,6 +59,7 @@ import {
   SpokenTransactionResult,
 } from '@/lib/voice/speech';
 import { VoiceInputModal } from '@/components/voice/VoiceInputModal';
+import { buildTxTags } from '@/lib/voice/transaction-types';
 import { OcrReviewModal } from '@/components/ocr/OcrReviewModal';
 import { LogbookEntry, KhataEntry } from '@/lib/firebase/logbook';
 import { exportTransactionsToCsv, exportTransactionsToPdf } from '@/lib/export/logbook-export';
@@ -1735,7 +1736,15 @@ export function DigitalLogbookScreen() {
           if (parsed.amount) setAmount(parsed.amount.toString());
           setType(parsed.type);
           if (parsed.category) setCategory(parsed.category);
-          setNote(parsed.note);
+          if (parsed.date && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)) {
+            setSelectedDateIso(parsed.date);
+          }
+          setNote(parsed.note || '');
+          const nextTags =
+            parsed.tags && parsed.tags.length > 0
+              ? parsed.tags
+              : buildTxTags(parsed.txType, parsed.cashDirection);
+          setTags(nextTags);
           setShowAddForm(true);
         }}
       />

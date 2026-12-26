@@ -1,7 +1,7 @@
 from typing import List, Dict, Any
 from app.models.schemas import DashboardResponse, CashFlowPeriod, UserProfile
 from app.services.firestore_service import firestore_service
-from app.services.logbook_service import logbook_service
+from app.services.logbook_service import logbook_service, entry_affects_cash
 from app.services.finance_service import calculate_finance_plan, calculate_financial_health
 from app.services.risk_service import evaluate_financial_risks
 
@@ -55,8 +55,8 @@ class DashboardService:
             trend: List[CashFlowPeriod] = []
             for i in range(4):
                 chunk = rev_entries[i * chunk_size : (i + 1) * chunk_size] if i < 3 else rev_entries[i * chunk_size :]
-                inc = sum(e.amount for e in chunk if e.type == "income")
-                exp = sum(e.amount for e in chunk if e.type == "expense")
+                inc = sum(e.amount for e in chunk if e.type == "income" and entry_affects_cash(e))
+                exp = sum(e.amount for e in chunk if e.type == "expense" and entry_affects_cash(e))
                 trend.append(
                     CashFlowPeriod(
                         period=f"Period {i+1}",

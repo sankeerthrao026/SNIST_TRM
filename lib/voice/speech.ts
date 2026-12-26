@@ -14,6 +14,15 @@
 export type VoiceLanguage = 'en' | 'te' | 'hi';
 
 import { getClientAuthHeaders } from '@/lib/api/auth-headers';
+import {
+  TransactionType,
+  CashDirection,
+  TRANSACTION_TYPE_MAP,
+  sanitizeTxType,
+  sanitizeCashDirection,
+  getLegacyTypeForTxType,
+  buildTxTags,
+} from '@/lib/voice/transaction-types';
 
 export function isSpeechRecognitionSupported(): boolean {
   if (typeof window === 'undefined') return false;
@@ -442,13 +451,25 @@ export function speakText(text: string, language: VoiceLanguage | string) {
 
 export interface SpokenTransactionResult {
   amount?: number;
+  txType: TransactionType;
   type: 'income' | 'expense';
+  cashDirection: CashDirection;
   category?: string;
+  /** ISO date (YYYY-MM-DD) resolved from relative/explicit date phrases. */
+  date?: string;
   note: string;
   confidence?: number;
+  /** True when type, direction, amount, negation, or timing is unclear. */
+  needsClarification?: boolean;
+  /** One short question to show the user before applying the entry. */
+  clarificationQuestion?: string;
+  /** Extraction provider ('gemini' | 'nvidia' | 'rules'). */
+  provider?: string;
+  /** Computed `#tx:` and `#dir:` metadata tags for Firestore compatibility. */
+  tags?: string[];
   /** True when multiple credible amount candidates were found (e.g. more
    * than one number near a currency keyword). Used to decide whether the
-   * Gemini-based parser should be consulted instead of guessing locally. */
+   * AI-based parser should be consulted instead of guessing locally. */
   isAmbiguous?: boolean;
   /** A user-facing note when the amount could not be confidently extracted. */
   parseMessage?: string;
@@ -754,10 +775,11 @@ export function extractCleanNote(transcript: string, resolvedAmount?: number): s
   }
 
   // 5. Remove generic command verbs, directional prepositions, and standard category bucket words
+  // IMPORTANT: Never drop semantic transaction words: lent, lend, advance, borrowed, repaid, repayment, credit, udhaar, baki.
   const commandWords = [
-    // English command keywords
+    // English command keywords (do NOT include 'credit', 'lent', 'advance', 'borrowed', 'repaid')
     'add', 'added', 'enter', 'entered', 'record', 'recorded', 'put', 'save', 'saved',
-    'insert', 'inserted', 'log', 'logged', 'credit', 'credited', 'debit', 'debited',
+    'insert', 'inserted', 'log', 'logged', 'credited', 'debit', 'debited',
     'to', 'in', 'into', 'in the', 'for', 'of', 'on', 'please', 'account', 'khata', 'entry',
     'income', 'expense', 'expenses', 'sales', 'sale', 'dairy', 'cooperative', 'total', 'bill', 'cost',
     // Telugu command keywords
@@ -789,64 +811,258 @@ export function extractCleanNote(transcript: string, resolvedAmount?: number): s
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
-/**
- * Intelligent parser to extract amount, type, category, and note from spoken English, Telugu, or Hindi phrases.
- * Example: "Sold milk for 1500 rupees" -> amount: 1500, type: 'income', category: 'Sales', note: 'Sold milk'
- * Example: "50,000 సేల్స్ ఖాతాలో ఆడ్ చేయి" -> amount: 50000, type: 'income', category: 'Sales', note: ''
- */
-export function parseSpokenTransaction(transcript: string): SpokenTransactionResult {
+function formatIsoDateLocal(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function resolveSpokenDate(
+  transcript: string,
+  referenceDate: Date = new Date()
+): { date: string; isFuture: boolean } {
   const lower = transcript.toLowerCase();
 
-  // Determine Type & Category
-  let type: 'income' | 'expense' = 'income';
-  let category = 'Sales';
+  // Explicit ISO date (YYYY-MM-DD)
+  const isoMatch = lower.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+  if (isoMatch) {
+    const parsedDate = new Date(`${isoMatch[1]}T00:00:00`);
+    const todayStart = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate());
+    return {
+      date: isoMatch[1],
+      isFuture: !Number.isNaN(parsedDate.getTime()) && parsedDate.getTime() > todayStart.getTime(),
+    };
+  }
 
-  const expenseKeywords = [
-    'expense', 'spent', 'bought', 'purchase', 'feed', 'fertilizer', 'diesel', 'petrol',
-    'seeds', 'transport', 'rent', 'labor', 'wages', 'medicine', 'vet', 'cost',
-    'paid', 'bill', 'electricity', 'power',
-    'ఖర్చు', 'కొనుగోలు', 'కొన్నాను', 'దాణా', 'మేత', 'సరుకులు', 'ఎరువులు', 'విత్తనాలు', 'డీజిల్', 'రవాణా', 'కూలీ',
-    'మందులు', 'అద్దె', 'వ్యయం', 'కరెంట్', 'బిల్లు', 'చెల్లించిన', 'చెల్లించాను',
-    'खर्च', 'खरीदा', 'खरीदी', 'चारा', 'सामान', 'खाद', 'बीज', 'डीजल', 'किराया', 'मजदूरी', 'दवाई',
-    'दिया', 'दिए', 'भुगतान', 'बिजली', 'बिल',
+  const base = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate());
+
+  // Future relative phrases
+  if (
+    /\bnext\s+week\b/.test(lower) ||
+    lower.includes('వచ్చే వారం') ||
+    lower.includes('अगले हफ्ते') ||
+    lower.includes('अगले सप्ताह')
+  ) {
+    const d = new Date(base);
+    d.setDate(d.getDate() + 7);
+    return { date: formatIsoDateLocal(d), isFuture: true };
+  }
+
+  if (
+    /\btomorrow\b/.test(lower) ||
+    lower.includes('రేపు') ||
+    lower.includes('కల్')
+  ) {
+    const d = new Date(base);
+    d.setDate(d.getDate() + 1);
+    return { date: formatIsoDateLocal(d), isFuture: true };
+  }
+
+  if (
+    /\bwill\s+pay\b|\bgoing\s+to\s+pay\b|\bwill\s+receive\b|\bwill\s+give\b/.test(lower) ||
+    lower.includes('చెల్లిస్తాను') ||
+    lower.includes('ఇస్తాను') ||
+    lower.includes('दूंगा') ||
+    lower.includes('देंगे')
+  ) {
+    return { date: formatIsoDateLocal(base), isFuture: true };
+  }
+
+  // Past relative phrases
+  if (
+    /\byesterday\b/.test(lower) ||
+    lower.includes('నిన్న') ||
+    lower.includes('कल')
+  ) {
+    const d = new Date(base);
+    d.setDate(d.getDate() - 1);
+    return { date: formatIsoDateLocal(d), isFuture: false };
+  }
+
+  if (
+    /\btoday\b/.test(lower) ||
+    lower.includes('ఈరోజు') ||
+    lower.includes('నేడు') ||
+    lower.includes('आज')
+  ) {
+    return { date: formatIsoDateLocal(base), isFuture: false };
+  }
+
+  return { date: formatIsoDateLocal(base), isFuture: false };
+}
+
+function hasNegativeOrCancelledCue(transcript: string): boolean {
+  const lower = transcript.toLowerCase();
+  if (/(?:^|\s)-\s*₹?\s*\d+(?:,\d{2,3})*(?:\.\d+)?/.test(lower)) {
+    return true;
+  }
+  const negativePatterns = [
+    /\bnot\s+paid\b/,
+    /\bdidn'?t\s+pay\b/,
+    /\bdid\s+not\s+pay\b/,
+    /\bnot\s+received\b/,
+    /\bdidn'?t\s+receive\b/,
+    /\bcancel(?:led|ed)?\b/,
+    /\bvoid(?:ed)?\b/,
+    /\brefund(?:ed)?\b/,
+    /చెల్లించలేదు/,
+    /రద్దు/,
+    /రాలేదు/,
+    /नहीं\s*दिया/,
+    /नहीं\s*चुकाया/,
+    /नहीं\s*मिला/,
+    /रद्द/,
+    /कैंसिल/,
+  ];
+  return negativePatterns.some((re) => re.test(lower));
+}
+
+function detectExpenseSubCategory(lower: string): string {
+  if (
+    lower.includes('vet') || lower.includes('veterinary') || lower.includes('medicine') ||
+    lower.includes('మందులు') || lower.includes('డాక్టర్') || lower.includes('పశువైద్యం') ||
+    lower.includes('दवाई') || lower.includes('डॉक्टर')
+  ) {
+    return 'Healthcare / Veterinary';
+  }
+  if (
+    lower.includes('seeds') || lower.includes('raw material') || lower.includes('material') ||
+    lower.includes('విత్తనాలు') || lower.includes('ముడిసరుకు') || lower.includes('बीज')
+  ) {
+    return 'Raw Materials';
+  }
+  if (
+    lower.includes('labor') || lower.includes('wage') || lower.includes('salary') ||
+    lower.includes('కూలీ') || lower.includes('మజదూరి') || lower.includes('జీతం') ||
+    lower.includes('मजदूरी') || lower.includes('वेतन')
+  ) {
+    return 'Wages';
+  }
+  if (
+    lower.includes('transport') || lower.includes('diesel') || lower.includes('petrol') || lower.includes('fuel') ||
+    lower.includes('రవాణా') || lower.includes('డీజిల్') || lower.includes('ఇంధనం') || lower.includes('किराया')
+  ) {
+    return 'Transport';
+  }
+  if (
+    lower.includes('rent') || lower.includes('power') || lower.includes('electricity') ||
+    lower.includes('అద్దె') || lower.includes('కరెంట్') || lower.includes('విద్యుత్') || lower.includes('बिजली')
+  ) {
+    return 'Rent & Power';
+  }
+  if (
+    lower.includes('feed') || lower.includes('fodder') || lower.includes('fertilizer') ||
+    lower.includes('మేత') || lower.includes('దాణా') || lower.includes('ఎరువులు') ||
+    lower.includes('चारा') || lower.includes('खाद')
+  ) {
+    return 'Feed / Supplies';
+  }
+  return 'Other';
+}
+
+/**
+ * Intelligent offline rules parser to extract amount, txType, legacy type,
+ * cashDirection, category, date, and note from English, Telugu, Hindi, or mixed speech.
+ * Never silently defaults unknown phrases to income / Sales!
+ */
+export function parseSpokenTransaction(
+  transcript: string,
+  referenceDate: Date = new Date()
+): SpokenTransactionResult {
+  const lower = (transcript || '').toLowerCase().trim();
+  const { date, isFuture } = resolveSpokenDate(transcript || '', referenceDate);
+  const resolved = resolveAmount(transcript || '');
+  const isNegative = hasNegativeOrCancelledCue(transcript || '');
+
+  // Priority-ordered classification across all 8 transaction types.
+  let txType: TransactionType = 'unknown';
+  let cashDirection: CashDirection = 'unknown';
+  let category = 'Other';
+
+  const matchesAny = (phrases: string[]) => phrases.some((p) => lower.includes(p));
+
+  const moneyLentKeywords = [
+    'lent', 'lend', 'loaned to', 'gave loan', 'money lent',
+    'అప్పు ఇచ్చా', 'అప్పు ఇచ్చాను', 'ఇచ్చాను',
+    'उधार दिया', 'कर्ज दिया', 'उधार दिए', 'कर्ज दिए',
+  ];
+  const gaveToReturnPattern = /\bgave\s+(?:to\s+)?[\w\s]{0,30}\b(?:to\s+)?return\b/;
+
+  const supplierAdvanceKeywords = [
+    'advance', 'prepaid', 'booking amount', 'token amount',
+    'అడ్వాన్స్', 'ముందస్తు',
+    'एडवांस', 'अग्रिम',
   ];
 
-  const hasExpenseKeyword = expenseKeywords.some((kw) => lower.includes(kw));
-  if (hasExpenseKeyword) {
-    type = 'expense';
-    // Most specific categories are checked first so a sentence that mentions
-    // several things doesn't always collapse to the generic "Feed / Supplies".
-    if (
-      lower.includes('vet') || lower.includes('medicine') ||
-      lower.includes('మందులు') || lower.includes('డాక్టర్') ||
-      lower.includes('दवाई') || lower.includes('डॉक्टर')
-    ) {
-      category = 'Veterinary';
-    } else if (
-      lower.includes('seeds') || lower.includes('material') ||
-      lower.includes('విత్తనాలు') || lower.includes('ముడిసరుకు') || lower.includes('बीज')
-    ) {
-      category = 'Raw Material';
-    } else if (
-      lower.includes('labor') || lower.includes('wage') ||
-      lower.includes('కూలీ') || lower.includes('మజదూరి') || lower.includes('मजदूरी')
-    ) {
-      category = 'Wages';
-    } else if (
-      lower.includes('transport') || lower.includes('diesel') || lower.includes('petrol') ||
-      lower.includes('రవాణా') || lower.includes('డీజిల్') || lower.includes('किराया')
-    ) {
-      category = 'Transport';
-    } else if (
-      lower.includes('rent') || lower.includes('power') || lower.includes('electricity') ||
-      lower.includes('అద్దె') || lower.includes('కరెంట్') || lower.includes('बिजली')
-    ) {
-      category = 'Rent & Power';
-    } else {
-      category = 'Feed / Supplies';
-    }
-  } else {
-    type = 'income';
+  const creditSaleKeywords = [
+    'credit sale', 'sold on credit', 'on credit', 'udhaar sale', 'udhar sale', 'baki', 'baaki',
+    'ఉధార్ అమ్మకం', 'అప్పుగా అమ్మాను', 'అరువు అమ్మకం',
+    'उधार बेचा', 'बाकी बिक्री', 'उधार बिक्री',
+  ];
+
+  const repaymentKeywords = [
+    'repayment', 'repaid', 'paid back', 'emi', 'installment', 'instalment',
+    'కిస్తీ', 'తిరిగి చెల్లించా', 'తిరిగి చెల్లించాను', 'వాయిదా',
+    'चुकाया', 'किस्त', 'वापस दिया', 'वापस किया',
+  ];
+
+  const loanReceivedKeywords = [
+    'loan received', 'borrowed', 'got loan', 'took loan', 'received loan',
+    'రుణం తీసుకున్నా', 'రుణం తీసుకున్నాను', 'అప్పు తీసుకున్నా', 'అప్పు తీసుకున్నాను',
+    'लोन मिला', 'कर्ज लिया', 'उधार लिया', 'ऋण मिला',
+  ];
+
+  const supplierPaymentKeywords = [
+    'paid supplier', 'supplier bill', 'supplier payment', 'paid vendor', 'vendor bill', 'settled bill',
+    'సప్లయర్ చెల్లింపు', 'సప్లయర్ బిల్', 'సప్లయర్ బిల్లు',
+    'सप्लायर भुगतान', 'सप्लायर बिल', 'व्यापारी को दिया',
+  ];
+
+  const saleKeywords = [
+    'sale', 'sales', 'sold', 'received from customer', 'collection', 'payout',
+    'cooperative', 'dairy payout', 'subsidy', 'revenue', 'income',
+    'అమ్మకం', 'అమ్మాను', 'వసూలు', 'ఆదాయం', 'సేల్స్', 'సహకార', 'సబ్సిడీ',
+    'बिक्री', 'बेचा', 'कमाई', 'आमदनी', 'वसूली', 'सेल्स', 'सब्सिडी',
+  ];
+
+  const expenseKeywords = [
+    'expense', 'expenses', 'spent', 'paid for', 'paid', 'bought', 'purchase',
+    'feed', 'fodder', 'fertilizer', 'diesel', 'petrol', 'fuel', 'seeds',
+    'transport', 'rent', 'labor', 'labour', 'wages', 'salary',
+    'medicine', 'vet', 'veterinary', 'cost', 'bill', 'electricity', 'power',
+    'ఖర్చు', 'కొన్నాను', 'కొనుగోలు', 'చెల్లించా', 'చెల్లించాను', 'దాణా', 'మేత',
+    'ఎరువులు', 'విత్తనాలు', 'డీజిల్', 'రవాణా', 'కూలీ', 'మందులు', 'అద్దె', 'వ్యయం', 'కరెంట్',
+    'खर्च', 'खरीदा', 'खरीदी', 'चारा', 'खाद', 'बीज', 'डीजल', 'किराया', 'मजदूरी', 'दवाई', 'बिजली', 'बिल',
+  ];
+
+  if (matchesAny(creditSaleKeywords)) {
+    txType = 'credit_sale';
+    cashDirection = TRANSACTION_TYPE_MAP.credit_sale.defaultDirection; // 'none'
+    category = TRANSACTION_TYPE_MAP.credit_sale.defaultCategory;
+  } else if (matchesAny(supplierAdvanceKeywords)) {
+    txType = 'supplier_advance';
+    cashDirection = TRANSACTION_TYPE_MAP.supplier_advance.defaultDirection; // 'out'
+    category = TRANSACTION_TYPE_MAP.supplier_advance.defaultCategory;
+  } else if (matchesAny(moneyLentKeywords) || gaveToReturnPattern.test(lower)) {
+    txType = 'money_lent';
+    cashDirection = TRANSACTION_TYPE_MAP.money_lent.defaultDirection; // 'out'
+    category = TRANSACTION_TYPE_MAP.money_lent.defaultCategory;
+  } else if (matchesAny(repaymentKeywords)) {
+    txType = 'repayment';
+    cashDirection = TRANSACTION_TYPE_MAP.repayment.defaultDirection; // 'out'
+    category = TRANSACTION_TYPE_MAP.repayment.defaultCategory;
+  } else if (matchesAny(loanReceivedKeywords)) {
+    txType = 'loan_received';
+    cashDirection = TRANSACTION_TYPE_MAP.loan_received.defaultDirection; // 'in'
+    category = TRANSACTION_TYPE_MAP.loan_received.defaultCategory;
+  } else if (matchesAny(supplierPaymentKeywords)) {
+    txType = 'supplier_payment';
+    cashDirection = TRANSACTION_TYPE_MAP.supplier_payment.defaultDirection; // 'out'
+    category = TRANSACTION_TYPE_MAP.supplier_payment.defaultCategory;
+  } else if (matchesAny(saleKeywords)) {
+    txType = 'sale';
+    cashDirection = TRANSACTION_TYPE_MAP.sale.defaultDirection; // 'in'
     if (lower.includes('cooperative') || lower.includes('dairy') || lower.includes('సహకార') || lower.includes('డైరీ') || lower.includes('डेयरी')) {
       category = 'Cooperative Payout';
     } else if (lower.includes('subsidy') || lower.includes('సబ్సిడీ') || lower.includes('सब्सिडी')) {
@@ -854,18 +1070,58 @@ export function parseSpokenTransaction(transcript: string): SpokenTransactionRes
     } else {
       category = 'Sales';
     }
+  } else if (matchesAny(expenseKeywords)) {
+    txType = 'expense';
+    cashDirection = TRANSACTION_TYPE_MAP.expense.defaultDirection; // 'out'
+    category = detectExpenseSubCategory(lower);
+  } else {
+    // Unknown phrase — do NOT silently default to income / Sales!
+    txType = 'unknown';
+    cashDirection = 'unknown';
+    category = 'Other';
   }
 
-  const resolved = resolveAmount(transcript);
-  const cleanNote = extractCleanNote(transcript, resolved.amount);
+  let needsClarification = false;
+  let clarificationQuestion: string | undefined;
+
+  if (isNegative) {
+    needsClarification = true;
+    clarificationQuestion = 'This sounds cancelled, unpaid, or negative — should this transaction be skipped or recorded with a different type and amount?';
+  } else if (txType === 'unknown' || cashDirection === 'unknown') {
+    needsClarification = true;
+    clarificationQuestion = 'What type of transaction is this (Sale, Expense, Money Lent, Supplier Advance, Loan Received, Repayment, or Credit Sale)?';
+  } else if (isFuture) {
+    needsClarification = true;
+    clarificationQuestion = 'This sounds like a future transaction — confirm the date and whether cash has already moved.';
+  } else if (!resolved.amount) {
+    needsClarification = true;
+    clarificationQuestion = 'What is the exact transaction amount in rupees?';
+  }
+
+  const legacyType = getLegacyTypeForTxType(txType, cashDirection, 'expense');
+  const cleanNote = extractCleanNote(transcript || '', resolved.amount);
+  const tags = buildTxTags(txType, cashDirection);
+
+  const confidence = needsClarification
+    ? 0.45
+    : resolved.amount && !resolved.isAmbiguous
+    ? 0.9
+    : 0.65;
 
   return {
     amount: resolved.amount,
-    type,
+    txType,
+    type: legacyType,
+    cashDirection,
     category,
+    date,
     note: cleanNote,
+    confidence,
+    needsClarification,
+    clarificationQuestion,
+    provider: 'rules',
+    tags,
     isAmbiguous: resolved.isAmbiguous,
-    confidence: resolved.amount ? 0.95 : 0.75,
     parseMessage: !resolved.amount
       ? "Couldn't quite catch that — please try again or enter it manually."
       : undefined,
@@ -874,13 +1130,22 @@ export function parseSpokenTransaction(transcript: string): SpokenTransactionRes
 
 export async function parseSpokenTransactionWithFallback(
   transcript: string,
-  language: VoiceLanguage
+  language: VoiceLanguage,
+  options?: { useAi?: boolean }
 ): Promise<SpokenTransactionResult> {
   const localParsed = parseSpokenTransaction(transcript);
 
-  // Consult the AI parser when the local parser found nothing at all, or when
-  // its answer is genuinely ambiguous (multiple candidates near keywords).
-  if (localParsed.amount && !localParsed.isAmbiguous) {
+  // Do NOT short-circuit away from /api/voice/parse when txType is unknown,
+  // clarification is needed, amount is missing/ambiguous, or useAi is requested.
+  const shouldCallAi =
+    Boolean(options?.useAi) ||
+    !localParsed.amount ||
+    Boolean(localParsed.isAmbiguous) ||
+    localParsed.txType === 'unknown' ||
+    localParsed.cashDirection === 'unknown' ||
+    Boolean(localParsed.needsClarification);
+
+  if (!shouldCallAi) {
     return localParsed;
   }
 
@@ -894,20 +1159,45 @@ export async function parseSpokenTransactionWithFallback(
 
     if (response.ok) {
       const data = await response.json();
-      const extracted = data?.extracted;
-      if (data && extracted && extracted.amount) {
+      const extracted = data?.extracted || data;
+      if (extracted && (extracted.txType || extracted.amount !== undefined)) {
+        const txType = sanitizeTxType(extracted.txType);
+        const cashDirection = sanitizeCashDirection(extracted.cashDirection);
+        const legacyType = getLegacyTypeForTxType(
+          txType,
+          cashDirection,
+          extracted.type === 'income' ? 'income' : 'expense'
+        );
+        const needsClarification =
+          Boolean(extracted.needsClarification) ||
+          txType === 'unknown' ||
+          cashDirection === 'unknown' ||
+          !extracted.amount;
+        const rawNote =
+          extracted.note !== undefined && extracted.note !== null
+            ? String(extracted.note)
+            : localParsed.note;
+        const tags = buildTxTags(txType, cashDirection);
+
         return {
-          amount: extracted.amount,
-          type: extracted.type === 'expense' ? 'expense' : 'income',
-          category: extracted.category || localParsed.category || 'Sales',
-          note: extracted.note !== undefined && extracted.note !== null ? extracted.note : localParsed.note,
-          confidence: 0.9,
-          parseMessage: undefined,
+          amount: typeof extracted.amount === 'number' && extracted.amount > 0 ? extracted.amount : localParsed.amount,
+          txType,
+          type: legacyType,
+          cashDirection,
+          category: extracted.category || localParsed.category || 'Other',
+          date: extracted.date || localParsed.date,
+          note: rawNote,
+          confidence: typeof extracted.confidence === 'number' ? extracted.confidence : 0.85,
+          needsClarification,
+          clarificationQuestion: extracted.clarificationQuestion || localParsed.clarificationQuestion,
+          provider: extracted.provider || data?.provider || 'ai',
+          tags,
+          parseMessage: !extracted.amount && !localParsed.amount ? localParsed.parseMessage : undefined,
         };
       }
     }
   } catch (e) {
-    console.warn('[Voice Parser] Gemini parse fallback failed:', e);
+    console.warn('[Voice Parser] AI parse fallback failed:', e);
   }
 
   return localParsed;

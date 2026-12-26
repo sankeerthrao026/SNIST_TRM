@@ -5,6 +5,52 @@ from typing import List, Dict, Any, Optional, Tuple
 from app.models.schemas import LogbookEntry, LogbookCreate, LogbookUpdate
 from app.services.firestore_service import firestore_service
 
+NON_PNL_TX_TYPES = {"supplier_advance", "money_lent", "loan_received", "repayment"}
+
+
+def parse_tx_tags(tags: Optional[List[str]]) -> Dict[str, Any]:
+    """
+    Parse `#tx:<type>` and `#dir:<in|out|none>` metadata tags.
+    Untagged entries default to affecting both P&L and cash flow (zero regressions).
+    """
+    tx_type: Optional[str] = None
+    direction: Optional[str] = None
+    if isinstance(tags, list):
+        for raw in tags:
+            if not isinstance(raw, str):
+                continue
+            tag = raw.strip().lower()
+            if tag.startswith("#tx:"):
+                tx_type = tag[4:]
+            elif tag.startswith("#dir:"):
+                direction = tag[5:]
+
+    affects_pnl = tx_type not in NON_PNL_TX_TYPES if tx_type else True
+    affects_cash = tx_type != "credit_sale" if tx_type else True
+    if direction == "none":
+        affects_cash = False
+
+    return {
+        "txType": tx_type,
+        "direction": direction,
+        "affectsPnL": affects_pnl,
+        "affectsCash": affects_cash,
+    }
+
+
+def _entry_tags(entry: Any) -> Optional[List[str]]:
+    if isinstance(entry, dict):
+        return entry.get("tags")
+    return getattr(entry, "tags", None)
+
+
+def entry_affects_pnl(entry: Any) -> bool:
+    return bool(parse_tx_tags(_entry_tags(entry))["affectsPnL"])
+
+
+def entry_affects_cash(entry: Any) -> bool:
+    return bool(parse_tx_tags(_entry_tags(entry))["affectsCash"])
+
 
 def _relative_entry_date(days_ago: int) -> tuple[str, int]:
     dt = datetime.datetime.now() - datetime.timedelta(days=days_ago)
@@ -121,9 +167,12 @@ class LogbookService:
         firestore_service.delete_user_logbook_entry(user_id, entry_id)
 
     def calculate_aggregates(self, entries: List[LogbookEntry]) -> Dict[str, Any]:
-        total_income = sum(e.amount for e in entries if e.type == "income")
-        total_expenses = sum(e.amount for e in entries if e.type == "expense")
-        net_cash_flow = total_income - total_expenses
+        total_income = sum(e.amount for e in entries if e.type == "income" and entry_affects_pnl(e))
+        total_expenses = sum(e.amount for e in entries if e.type == "expense" and entry_affects_pnl(e))
+        net_cash_flow = (
+            sum(e.amount for e in entries if e.type == "income" and entry_affects_cash(e))
+            - sum(e.amount for e in entries if e.type == "expense" and entry_affects_cash(e))
+        )
         expense_ratio = (total_expenses / total_income) if total_income > 0 else 0.0
 
         return {
@@ -168,6 +217,8 @@ class LogbookService:
         for e in entries:
             ts = self._resolve_entry_timestamp_ms(e)
             if ts <= 0:
+                continue
+            if not entry_affects_cash(e):
                 continue
             if thirty_days_ago_ms <= ts <= upper_bound_ms:
                 if e.type == "income":

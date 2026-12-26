@@ -13,6 +13,7 @@
 
 import { LogbookEntry } from '@/lib/firebase/logbook';
 import { formatDisplayDateToIso } from '@/lib/utils/date';
+import { entryAffectsPnL, entryAffectsCash } from '@/lib/voice/transaction-types';
 
 export type AnalyticsPeriod = 'weekly' | 'monthly' | 'quarterly' | 'yearly';
 export type OverviewTimeframe = '7d' | '30d' | '3m';
@@ -216,6 +217,7 @@ export function calculatePeriodPnL(entries: LogbookEntry[]): PeriodPnL {
   let expenseCount = 0;
 
   for (const entry of entries) {
+    if (!entryAffectsPnL(entry)) continue;
     const amt = Math.abs(Number(entry.amount) || 0);
     if (entry.type === 'income') {
       totalIncome += amt;
@@ -426,8 +428,8 @@ export function generateCashFlowTimeSeries(
         );
       });
 
-      const inc = dayEntries.filter((e) => e.type === 'income').reduce((s, e) => s + (Number(e.amount) || 0), 0);
-      const exp = dayEntries.filter((e) => e.type === 'expense').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const inc = dayEntries.filter((e) => e.type === 'income' && entryAffectsCash(e)).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const exp = dayEntries.filter((e) => e.type === 'expense' && entryAffectsCash(e)).reduce((s, e) => s + (Number(e.amount) || 0), 0);
 
       points.push({
         periodLabel: label,
@@ -458,8 +460,8 @@ export function generateCashFlowTimeSeries(
         return t >= wStart && (w === 3 ? t <= refTime + 86400000 : t < wEnd);
       });
 
-      const inc = wEntries.filter((e) => e.type === 'income').reduce((s, e) => s + (Number(e.amount) || 0), 0);
-      const exp = wEntries.filter((e) => e.type === 'expense').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const inc = wEntries.filter((e) => e.type === 'income' && entryAffectsCash(e)).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const exp = wEntries.filter((e) => e.type === 'expense' && entryAffectsCash(e)).reduce((s, e) => s + (Number(e.amount) || 0), 0);
 
       points.push({
         periodLabel: `Week ${w + 1}`,
@@ -487,8 +489,8 @@ export function generateCashFlowTimeSeries(
         return t >= mStart && (m === 2 ? t <= refTime + 86400000 : t < mEnd);
       });
 
-      const inc = mEntries.filter((e) => e.type === 'income').reduce((s, e) => s + (Number(e.amount) || 0), 0);
-      const exp = mEntries.filter((e) => e.type === 'expense').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const inc = mEntries.filter((e) => e.type === 'income' && entryAffectsCash(e)).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const exp = mEntries.filter((e) => e.type === 'expense' && entryAffectsCash(e)).reduce((s, e) => s + (Number(e.amount) || 0), 0);
 
       points.push({
         periodLabel: `Month ${m + 1} (${mName})`,
@@ -513,8 +515,8 @@ export function generateCashFlowTimeSeries(
       return t >= qStart && (q === 3 ? t <= refTime + 86400000 : t < qEnd);
     });
 
-    const inc = qEntries.filter((e) => e.type === 'income').reduce((s, e) => s + (Number(e.amount) || 0), 0);
-    const exp = qEntries.filter((e) => e.type === 'expense').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    const inc = qEntries.filter((e) => e.type === 'income' && entryAffectsCash(e)).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    const exp = qEntries.filter((e) => e.type === 'expense' && entryAffectsCash(e)).reduce((s, e) => s + (Number(e.amount) || 0), 0);
 
     points.push({
       periodLabel: `Q${q + 1}`,
@@ -587,6 +589,7 @@ export function calculateFullDashboardMetrics(
   let availableCash = options?.availableCashOverride;
   if (typeof availableCash !== 'number') {
     const cumulativeNet = allEntries.reduce((sum, e) => {
+      if (!entryAffectsCash(e)) return sum;
       const amt = Number(e.amount) || 0;
       return sum + (e.type === 'income' ? amt : -amt);
     }, 0);

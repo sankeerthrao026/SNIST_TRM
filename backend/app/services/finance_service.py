@@ -347,17 +347,31 @@ def calculate_financial_health(
     import datetime
 
     if entries is not None:
+        from app.services.logbook_service import entry_affects_pnl, entry_affects_cash
+
         entry_count = len(entries)
         total_income = sum(
             abs(float(e.amount if not isinstance(e, dict) else e.get("amount", 0)))
             for e in entries
-            if (e.type if not isinstance(e, dict) else e.get("type")) == "income"
+            if (e.type if not isinstance(e, dict) else e.get("type")) == "income" and entry_affects_pnl(e)
         )
         total_expenses = sum(
             abs(float(e.amount if not isinstance(e, dict) else e.get("amount", 0)))
             for e in entries
-            if (e.type if not isinstance(e, dict) else e.get("type")) == "expense"
+            if (e.type if not isinstance(e, dict) else e.get("type")) == "expense" and entry_affects_pnl(e)
         )
+        if available_cash_override is None:
+            cash_in = sum(
+                abs(float(e.amount if not isinstance(e, dict) else e.get("amount", 0)))
+                for e in entries
+                if (e.type if not isinstance(e, dict) else e.get("type")) == "income" and entry_affects_cash(e)
+            )
+            cash_out = sum(
+                abs(float(e.amount if not isinstance(e, dict) else e.get("amount", 0)))
+                for e in entries
+                if (e.type if not isinstance(e, dict) else e.get("type")) == "expense" and entry_affects_cash(e)
+            )
+            available_cash_override = max(0.0, cash_in - cash_out)
 
     # 1. Logging Consistency (30%)
     if entry_count <= 0:
@@ -429,8 +443,12 @@ def calculate_financial_health(
             second_half = sorted_entries[mid:]
 
             def _half_net(group: List[Any]) -> float:
+                from app.services.logbook_service import entry_affects_pnl
+
                 total = 0.0
                 for e in group:
+                    if not entry_affects_pnl(e):
+                        continue
                     amt = float(e.amount if not isinstance(e, dict) else e.get("amount", 0))
                     etype = e.type if not isinstance(e, dict) else e.get("type")
                     total += amt if etype == "income" else -amt

@@ -325,11 +325,20 @@ export function extractLedgerRows(rawText: string): ParsedLedgerRow[] {
         let rowType: 'income' | 'expense' = 'expense';
         let rowCategory = 'Feed / Supplies';
 
-        if (
+        const isCreditSale =
+          lowerRow.includes('credit sale') ||
+          lowerRow.includes('on credit') ||
+          lowerRow.includes('udhaar') ||
+          lowerRow.includes('udhar') ||
+          lowerRow.includes('baki');
+
+        if (isCreditSale) {
+          rowType = 'income';
+          rowCategory = 'Credit Sale';
+        } else if (
           lowerRow.includes('sale') ||
           lowerRow.includes('sold') ||
-          lowerRow.includes('cr') ||
-          lowerRow.includes('credit') ||
+          /\bcr\b/.test(lowerRow) ||
           lowerRow.includes('ఆదాయం') ||
           lowerRow.includes('जमा')
         ) {

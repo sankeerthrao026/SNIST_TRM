@@ -18,10 +18,22 @@ import {
   startSpeechListening,
   startAudioRecordingFallback,
   getSpeechErrorMessage,
+  parseSpokenTransaction,
   parseSpokenTransactionWithFallback,
   extractCleanNote,
   SpokenTransactionResult,
 } from '@/lib/voice/speech';
+import {
+  KNOWN_TRANSACTION_TYPES,
+  TRANSACTION_TYPE_MAP,
+  TransactionType,
+  CashDirection,
+  isKnownTxType,
+  sanitizeTxType,
+  sanitizeCashDirection,
+  getLegacyTypeForTxType,
+  buildTxTags,
+} from '@/lib/voice/transaction-types';
 import { en as enDict, te as teDict, hi as hiDict } from '@/lib/i18n';
 import { formatINR } from '@/lib/utils/currency';
 
@@ -56,7 +68,21 @@ export function VoiceInputModal({
   const [transcript, setTranscript] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [extractedResult, setExtractedResult] = useState<SpokenTransactionResult | null>(null);
+  const [editTxType, setEditTxType] = useState<TransactionType>('unknown');
+  const [editCashDirection, setEditCashDirection] = useState<CashDirection>('unknown');
+  const [editCategory, setEditCategory] = useState<string>('');
+  const [editDate, setEditDate] = useState<string>('');
+  const [editNote, setEditNote] = useState<string>('');
   const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
+
+  const syncEditableFields = (result: SpokenTransactionResult) => {
+    setExtractedResult(result);
+    setEditTxType(result.txType || 'unknown');
+    setEditCashDirection(result.cashDirection || 'unknown');
+    setEditCategory(result.category || '');
+    setEditDate(result.date || new Date().toISOString().slice(0, 10));
+    setEditNote(result.note || '');
+  };
 
   const activeListenerRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -178,7 +204,7 @@ export function VoiceInputModal({
             try {
               const parsed = await parseSpokenTransactionWithFallback(finalText, activeLang);
               if (isClosedRef.current) return;
-              setExtractedResult(parsed);
+              syncEditableFields(parsed);
               setState('success');
             } catch (err: any) {
               if (isClosedRef.current) return;
@@ -220,18 +246,49 @@ export function VoiceInputModal({
             setState('processing');
 
             if (structured && structured.amount) {
-              setExtractedResult({
+              const localCheck = parseSpokenTransaction(transcribedText);
+              const txType = structured.txType
+                ? sanitizeTxType(structured.txType)
+                : localCheck.txType;
+              const cashDirection = structured.cashDirection
+                ? sanitizeCashDirection(structured.cashDirection)
+                : isKnownTxType(txType)
+                ? TRANSACTION_TYPE_MAP[txType].defaultDirection
+                : localCheck.cashDirection;
+              const needsClarification =
+                Boolean(structured.needsClarification) ||
+                txType === 'unknown' ||
+                cashDirection === 'unknown' ||
+                Boolean(localCheck.needsClarification && localCheck.txType === 'unknown');
+              syncEditableFields({
                 amount: structured.amount,
-                type: structured.type === 'expense' ? 'expense' : 'income',
-                category: structured.category || 'Sales',
-                note: structured.note !== undefined && structured.note !== null ? structured.note : extractCleanNote(transcribedText),
-                confidence: 0.95,
+                txType,
+                type: getLegacyTypeForTxType(
+                  txType,
+                  cashDirection,
+                  structured.type === 'expense' ? 'expense' : 'income'
+                ),
+                cashDirection,
+                category:
+                  structured.category ||
+                  (isKnownTxType(txType) ? TRANSACTION_TYPE_MAP[txType].defaultCategory : 'Other'),
+                date: structured.date || localCheck.date,
+                note:
+                  structured.note !== undefined && structured.note !== null
+                    ? structured.note
+                    : extractCleanNote(transcribedText, structured.amount),
+                confidence: typeof structured.confidence === 'number' ? structured.confidence : 0.9,
+                needsClarification,
+                clarificationQuestion:
+                  structured.clarificationQuestion || localCheck.clarificationQuestion,
+                provider: structured.provider || 'transcribe',
+                tags: buildTxTags(txType, cashDirection),
               });
               setState('success');
             } else {
               const parsed = await parseSpokenTransactionWithFallback(transcribedText, activeLang);
               if (isClosedRef.current) return;
-              setExtractedResult(parsed);
+              syncEditableFields(parsed);
               setState('success');
             }
           },
@@ -286,9 +343,9 @@ export function VoiceInputModal({
     setErrorMessage('');
     setState('processing');
     try {
-      const parsed = await parseSpokenTransactionWithFallback(cleaned, activeLang);
+      const parsed = await parseSpokenTransactionWithFallback(cleaned, activeLang, { useAi: true });
       if (isClosedRef.current) return;
-      setExtractedResult(parsed);
+      syncEditableFields(parsed);
       setState('success');
     } catch (err: any) {
       if (isClosedRef.current) return;
@@ -308,11 +365,47 @@ export function VoiceInputModal({
     }
   };
 
-  const handleApply = () => {
-    if (extractedResult) {
-      onExtracted(extractedResult);
-      onClose();
+  const isTxSelectionComplete =
+    isKnownTxType(editTxType) &&
+    (editCashDirection === 'in' || editCashDirection === 'out' || editCashDirection === 'none');
+
+  const showClarificationBanner =
+    Boolean(extractedResult) &&
+    (!isTxSelectionComplete ||
+      (Boolean(extractedResult?.needsClarification) && !isTxSelectionComplete));
+
+  const handleTxTypeChange = (nextType: TransactionType) => {
+    setEditTxType(nextType);
+    if (isKnownTxType(nextType)) {
+      const meta = TRANSACTION_TYPE_MAP[nextType];
+      setEditCashDirection(meta.defaultDirection);
+      setEditCategory(meta.defaultCategory);
+    } else {
+      setEditCashDirection('unknown');
     }
+  };
+
+  const handleApply = () => {
+    if (!extractedResult || !isTxSelectionComplete) return;
+    const legacyType = getLegacyTypeForTxType(editTxType, editCashDirection, extractedResult.type);
+    const resolvedCategory =
+      editCategory.trim() ||
+      (isKnownTxType(editTxType) ? TRANSACTION_TYPE_MAP[editTxType].defaultCategory : 'Other');
+    const tags = buildTxTags(editTxType, editCashDirection, extractedResult.tags);
+
+    onExtracted({
+      ...extractedResult,
+      txType: editTxType,
+      type: legacyType,
+      cashDirection: editCashDirection,
+      category: resolvedCategory,
+      date: editDate || extractedResult.date,
+      note: editNote.trim(),
+      needsClarification: false,
+      clarificationQuestion: undefined,
+      tags,
+    });
+    onClose();
   };
 
   if (!isOpen) return null;
@@ -507,29 +600,123 @@ export function VoiceInputModal({
               <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
                 <CheckCircle2 className="size-4 text-emerald-600" />
                 <span>{t.extractedTitle}</span>
+                {extractedResult.provider && (
+                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground uppercase">
+                    {extractedResult.provider}
+                  </span>
+                )}
               </div>
               <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full uppercase ${
-                extractedResult.type === 'income'
+                !isTxSelectionComplete
+                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300'
+                  : editCashDirection === 'in'
                   ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
-                  : 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300'
+                  : editCashDirection === 'none'
+                  ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-300'
+                  : 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-300'
               }`}>
-                {extractedResult.type === 'income' ? t.income : t.expense}
+                {!isTxSelectionComplete
+                  ? 'Clarify'
+                  : editCashDirection === 'in'
+                  ? 'Cash In'
+                  : editCashDirection === 'none'
+                  ? 'No Cash'
+                  : 'Cash Out'}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs mt-3">
-              <div className="rounded-lg bg-card p-2.5 border">
-                <span className="text-muted-foreground">{t.amountLabel}</span>
-                <p className="text-base font-bold font-sora text-foreground mt-0.5">
-                  {extractedResult.amount ? formatINR(extractedResult.amount) : t.notSpecified}
+            {/* Clarifying Question Banner */}
+            {(extractedResult.needsClarification || !isTxSelectionComplete) && (
+              <div className="mb-3 flex items-start gap-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 p-2.5 text-xs text-amber-900 dark:text-amber-200">
+                <AlertCircle className="size-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <p>
+                  {extractedResult.clarificationQuestion ||
+                    'Please select the transaction type and cash direction before applying.'}
                 </p>
               </div>
-              <div className="rounded-lg bg-card p-2.5 border">
-                <span className="text-muted-foreground">{t.categoryLabel}</span>
-                <p className="font-semibold text-foreground mt-0.5 truncate">
-                  {extractedResult.category || t.general}
-                </p>
+            )}
+
+            {/* Amount summary */}
+            <div className="mb-3 rounded-lg bg-card p-2.5 border flex items-center justify-between">
+              <span className="text-xs text-muted-foreground">{t.amountLabel}</span>
+              <p className="text-base font-bold font-sora text-foreground">
+                {extractedResult.amount ? formatINR(extractedResult.amount) : t.notSpecified}
+              </p>
+            </div>
+
+            {/* Editable Fields Before Saving */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div>
+                <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+                  Transaction Type
+                </label>
+                <select
+                  value={editTxType}
+                  onChange={(e) => handleTxTypeChange(sanitizeTxType(e.target.value))}
+                  className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+                >
+                  <option value="unknown">Select transaction type...</option>
+                  {KNOWN_TRANSACTION_TYPES.map((txKey) => (
+                    <option key={txKey} value={txKey}>
+                      {TRANSACTION_TYPE_MAP[txKey].label}
+                    </option>
+                  ))}
+                </select>
               </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+                  Cash Direction
+                </label>
+                <select
+                  value={editCashDirection}
+                  onChange={(e) => setEditCashDirection(sanitizeCashDirection(e.target.value))}
+                  className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+                >
+                  <option value="unknown">Select direction...</option>
+                  <option value="in">Cash In (+)</option>
+                  <option value="out">Cash Out (−)</option>
+                  <option value="none">No Cash (Credit / Non-cash)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+                  {t.categoryLabel}
+                </label>
+                <input
+                  type="text"
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value)}
+                  placeholder="Category"
+                  className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={editDate}
+                  onChange={(e) => setEditDate(e.target.value)}
+                  className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+              </div>
+            </div>
+
+            <div className="mt-2.5 text-xs">
+              <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+                {t.noteLabel}
+              </label>
+              <input
+                type="text"
+                value={editNote}
+                onChange={(e) => setEditNote(e.target.value)}
+                placeholder="Description or purpose"
+                className="w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              />
             </div>
 
             {extractedResult.parseMessage && !extractedResult.amount && (
@@ -538,20 +725,20 @@ export function VoiceInputModal({
               </p>
             )}
 
-            {extractedResult.note && (
-              <p className="mt-2.5 text-xs text-muted-foreground truncate">
-                <span className="font-medium text-foreground">{t.noteLabel}</span> {extractedResult.note}
-              </p>
-            )}
-
             <button
               type="button"
               onClick={handleApply}
-              className="mt-3.5 w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition-colors shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
+              disabled={!isTxSelectionComplete}
+              className="mt-3.5 w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed text-white font-semibold text-xs transition-colors shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
             >
               <CheckCircle2 className="size-3.5" />
               {t.applyBtn}
             </button>
+            {showClarificationBanner && (
+              <p className="mt-1.5 text-[11px] text-center text-amber-700 dark:text-amber-400">
+                Choose a transaction type and cash direction above to enable Apply.
+              </p>
+            )}
           </div>
         )}
 
