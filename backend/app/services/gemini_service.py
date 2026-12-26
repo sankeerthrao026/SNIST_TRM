@@ -171,6 +171,7 @@ class GeminiService:
         retrieved_context: str,
         language: str = "en",
         history: Optional[list] = None,
+        triveda_context: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Calls Gemini API with strict grounding on the retrieved ChromaDB context.
@@ -239,11 +240,20 @@ STRICT GROUNDING RULES:
             else "MANDATORY: Respond entirely in English. Do not include Telugu, Hindi, or any other regional-language translations. Do not provide bilingual terminology. Answer the user's question directly and completely in English."
         )
 
+        triveda_block = ""
+        if triveda_context and triveda_context.strip():
+            triveda_block = (
+                "\n\nTRIVEDA DETERMINISTIC SIGNALS & GUARDRAILS:\n"
+                f"{triveda_context.strip()}\n"
+                "MANDATORY: NEVER override a TriVeda 'Do NOT buy', WARN, ABSTAIN, or blocked directive. "
+                "If a guardrail says 'Do NOT buy', clearly advise NOT to buy and state the exact reason."
+            )
+
         prompt = f"""{history_text}CURRENT USER INQUIRY & CALCULATION CONTEXT:
 {user_query}
 
 RETRIEVED LOCAL CONTEXT (ChromaDB Vector Store):
-{retrieved_context}
+{retrieved_context}{triveda_block}
 
 {lang_directive}
 Return a valid JSON object with the following structure:
@@ -336,6 +346,7 @@ Return a valid JSON object with the following structure:
         loan_context: Dict[str, Any],
         language: str = "en",
         history: Optional[list] = None,
+        triveda_context: Optional[str] = None,
     ) -> Optional[str]:
         """
         Calls GPT/Nemotron API with full awareness of deterministic loan figures,
@@ -389,6 +400,16 @@ STRICT RULES:
             else "MANDATORY: Respond entirely in English. Do not include Telugu, Hindi, or any other regional-language translations. Do not provide bilingual terminology. Answer the user's question directly and completely in English."
         )
 
+        effective_triveda = (triveda_context or loan_context.get("trivedaContext") or "").strip()
+        triveda_block = ""
+        if effective_triveda:
+            triveda_block = (
+                "\n\nTRIVEDA DETERMINISTIC SIGNALS & GUARDRAILS:\n"
+                f"{effective_triveda}\n"
+                "MANDATORY: NEVER override a TriVeda 'Do NOT buy', WARN, ABSTAIN, or blocked directive. "
+                "If a guardrail says 'Do NOT buy', clearly advise NOT to buy and state the exact reason."
+            )
+
         prompt = f"""{history_text}CURRENT USER PROFILE:
 - Name: {loan_context.get('userName', 'Entrepreneur')}
 - Business: {loan_context.get('category', 'Dairy Farming')}
@@ -418,7 +439,7 @@ LOAN SUMMARY:
 - Seasonal Moratorium Guidance: {loan_context.get('moratoriumGuidance')}
 
 VERIFIED DETERMINISTIC CALCULATIONS FOR THIS QUESTION:
-{loan_context.get('verifiedCalculationSummary', 'N/A')}
+{loan_context.get('verifiedCalculationSummary', 'N/A')}{triveda_block}
 
 CURRENT ENTREPRENEUR INQUIRY:
 {user_query}

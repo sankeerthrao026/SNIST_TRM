@@ -685,3 +685,382 @@ def build_context_snapshot(
         "advisors_can_override": False,
         "llm_chat_used": False,
     }
+
+
+def _safe_collect(
+    label: str,
+    fn: Any,
+    errors: List[str],
+    *args: Any,
+    **kwargs: Any,
+) -> List[Dict[str, Any]]:
+    """Invoke a TriVeda signal builder without crashing advisor endpoints."""
+    try:
+        result = fn(*args, **kwargs)
+        return list(result) if result else []
+    except Exception as exc:  # pragma: no cover - defensive degradation
+        errors.append(f"{label}: {type(exc).__name__}")
+        return []
+
+
+def _format_signal_line(sig: Dict[str, Any]) -> str:
+    agent = str(sig.get("agent") or "signal").upper()
+    item = str(sig.get("item") or "general")
+    msg = str(sig.get("message") or "").strip()
+    if sig.get("blocked"):
+        reason = sig.get("block_reason") or "blocked"
+        return f"- [{agent}][BLOCKED:{reason}] {item}: {msg}"
+    return f"- [{agent}] {item}: {msg}"
+
+
+def _build_deterministic_reason(
+    verdict: Optional[str],
+    decision: Optional[Dict[str, Any]],
+    prechecks: Optional[Dict[str, Any]],
+    block_reasons: List[str],
+) -> str:
+    parts: List[str] = []
+
+    if prechecks and prechecks.get("blocked"):
+        for sup in prechecks.get("supplier_blocks") or []:
+            sup_name = sup.get("supplier") or "blacklisted supplier"
+            parts.append(f"supplier '{sup_name}' is BLACKLISTED (supplier_blacklist)")
+        for batch in prechecks.get("expiry_blocks") or []:
+            lot_id = batch.get("lot_id") or "batch"
+            item_name = batch.get("item") or "item"
+            days_left = batch.get("days_to_expiry")
+            if days_left is not None:
+                parts.append(
+                    f"critical expiry on {item_name} lot {lot_id} ({days_left}d remaining, expiry_critical)"
+                )
+            else:
+                parts.append(f"critical expiry on {item_name} lot {lot_id} (expiry_critical)")
+        if not parts and block_reasons:
+            parts.append(f"blocked by pre-check ({', '.join(block_reasons)})")
+
+    if verdict == "WARN":
+        sim = (decision or {}).get("simulation") or {}
+        worst = sim.get("worst_min_balance_paise")
+        best = sim.get("best_min_balance_paise")
+        if isinstance(worst, int) and isinstance(best, int):
+            if worst == best:
+                parts.append(
+                    f"cash shortage of {format_paise_inr(worst)} across all feasible scenarios"
+                )
+            else:
+                parts.append(
+                    f"cash shortage across all feasible scenarios ({format_paise_inr(worst)} to {format_paise_inr(best)})"
+                )
+        else:
+            summary = (decision or {}).get("summary") or "all feasible scenarios show a cash shortage"
+            parts.append(str(summary))
+    elif verdict == "ABSTAIN":
+        reason_code = (decision or {}).get("reason") or "insufficient_verified_data"
+        summary = (decision or {}).get("summary") or "cash safety could not be verified"
+        parts.append(f"{summary} [{reason_code}]")
+    elif verdict == "ASK":
+        q = (decision or {}).get("question") or {}
+        q_text = q.get("question") or "confirm the pending fact"
+        parts.append(str(q_text))
+
+    return "; ".join(parts)
+
+
+def build_advisor_signal_context(
+    user_id: str,
+    advisor_kind: str = "business",
+    *,
+    reference_date: Optional[str] = None,
+    force_weather_fallback: bool = True,
+    counted_cash_paise: Optional[int] = None,
+    bill_due_paise: int = 0,
+    possible_paid_paise: int = 0,
+    extra_uncertainties: Optional[List[Dict[str, Any]]] = None,
+    proposed_item: Optional[str] = None,
+    proposed_cost_paise: int = 0,
+    supplier: Optional[str] = None,
+    decision_override: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build deterministic TriVeda signal & guardrail context for Finance or Business Advisor.
+
+    Hard invariants:
+    - ``advisors_can_override`` is ALWAYS ``False``.
+    - On ``WARN``, ``ABSTAIN``, or ``blocked`` -> ``must_not_buy=True`` with an explicit
+      ``"Do NOT buy"`` directive and exact deterministic reason.
+    - Degrades gracefully if any individual signal source fails.
+    """
+    kind_norm = (advisor_kind or "business").strip().lower()
+    if kind_norm not in ("finance", "business"):
+        kind_norm = "business"
+
+    ref_iso = reference_date or date.today().isoformat()
+    valid_until_3d = (date.fromisoformat(ref_iso) + timedelta(days=3)).isoformat()
+    errors: List[str] = []
+
+    raw_signals: List[Dict[str, Any]] = []
+    if kind_norm == "finance":
+        raw_signals.extend(_safe_collect("wholesale", wholesale.build_wholesale_signals, errors, reference_date=ref_iso))
+        raw_signals.extend(_safe_collect("trends", trends.build_trend_signals, errors, reference_date=ref_iso))
+        raw_signals.extend(_safe_collect("godown", godown.build_stock_signals, errors, user_id, reference_date=ref_iso))
+        try:
+            for entry in godown.get_stock(user_id):
+                if entry.get("status") == "OK":
+                    raw_signals.append(
+                        {
+                            "agent": "godown",
+                            "item": entry["item"],
+                            "status": "OK",
+                            "signal_type": "existing_stock",
+                            "message": (
+                                f"{entry['item']} existing godown stock is OK: "
+                                f"{entry['qty']:g} {entry['unit']} on hand "
+                                f"(min {entry['min_qty']:g} {entry['unit']})."
+                            ),
+                            "date": ref_iso,
+                            "valid_until": valid_until_3d,
+                            "source": "godown_ledger",
+                            "synthetic": bool(entry.get("synthetic", False)),
+                            "cost_paise": 0,
+                            "confidence": "high",
+                            "priority_tier": PRIORITY_EXISTING_STOCK,
+                        }
+                    )
+        except Exception as exc:  # pragma: no cover - defensive degradation
+            errors.append(f"godown_stock: {type(exc).__name__}")
+        raw_signals.extend(_safe_collect("expiry", expiry.build_expiry_signals, errors, user_id, reference_date=ref_iso))
+        raw_signals.extend(_safe_collect("suppliers", suppliers.build_supplier_signals, errors, user_id, reference_date=ref_iso))
+    else:
+        raw_signals.extend(
+            _safe_collect(
+                "climate",
+                climate.build_climate_signals,
+                errors,
+                reference_date=ref_iso,
+                force_fallback=force_weather_fallback,
+            )
+        )
+        # Business Advisor also receives critical blocks (expiry/supplier) so it never suggests buying blocked items.
+        raw_signals.extend(_safe_collect("expiry", expiry.build_expiry_signals, errors, user_id, reference_date=ref_iso))
+        raw_signals.extend(_safe_collect("suppliers", suppliers.build_supplier_signals, errors, user_id, reference_date=ref_iso))
+
+    # Optional pre-check on proposed item / supplier
+    prechecks: Optional[Dict[str, Any]] = None
+    if proposed_item or supplier:
+        try:
+            prechecks = run_prechecks(
+                user_id=user_id,
+                item=proposed_item or "",
+                supplier=supplier,
+                reference_date=ref_iso,
+            )
+        except Exception as exc:  # pragma: no cover - defensive degradation
+            errors.append(f"prechecks: {type(exc).__name__}")
+            prechecks = None
+
+    # Cash-safety decision evaluation
+    decision_obj: Optional[Dict[str, Any]] = None
+    verdict: Optional[str] = None
+    if decision_override is not None:
+        if "decision" in decision_override and isinstance(decision_override["decision"], dict):
+            decision_obj = decision_override["decision"]
+            verdict = decision_override.get("verdict") or decision_obj.get("verdict")
+            if prechecks is None and isinstance(decision_override.get("prechecks"), dict):
+                prechecks = decision_override["prechecks"]
+        else:
+            decision_obj = decision_override
+            verdict = decision_override.get("verdict")
+    elif (
+        counted_cash_paise is not None
+        or bill_due_paise > 0
+        or proposed_cost_paise > 0
+        or extra_uncertainties
+    ):
+        try:
+            obligations: List[Dict[str, Any]] = []
+            uncertainties: List[Dict[str, Any]] = []
+            bill_int = ensure_int_paise(bill_due_paise, "bill_due_paise")
+            cost_int = ensure_int_paise(proposed_cost_paise, "proposed_cost_paise")
+            pp_int = ensure_int_paise(possible_paid_paise, "possible_paid_paise")
+            if pp_int > 0 and bill_int > 0:
+                capped_paid = min(pp_int, bill_int)
+                uncertainties.append(
+                    {
+                        "id": "possible_bill_paid",
+                        "kind": "prior_payment",
+                        "label": f"Pending bill ({format_paise_inr(bill_int)}) with possible prior payment ({format_paise_inr(capped_paid)})",
+                        "question": (
+                            f"Have you already paid {format_paise_inr(capped_paid)} "
+                            f"toward the pending bill of {format_paise_inr(bill_int)}?"
+                        ),
+                        "due_date": ref_iso,
+                        "bill_paise": bill_int,
+                        "prior_payment_paise": capped_paid,
+                    }
+                )
+            elif bill_int > 0:
+                obligations.append(
+                    {
+                        "id": "bill_due",
+                        "label": "Pending bill due",
+                        "amount_paise": bill_int,
+                        "date": ref_iso,
+                    }
+                )
+            if cost_int > 0:
+                obligations.append(
+                    {
+                        "id": "proposed_purchase",
+                        "label": f"Proposed purchase: {proposed_item or 'stock'}",
+                        "amount_paise": cost_int,
+                        "date": ref_iso,
+                    }
+                )
+            if extra_uncertainties:
+                uncertainties.extend(extra_uncertainties)
+
+            decision_obj = decisions.assess_decision(
+                user_id=user_id,
+                payload={
+                    "counted_cash_paise": counted_cash_paise,
+                    "reliability": "verified" if counted_cash_paise is not None else "unreliable",
+                    "obligations": obligations,
+                    "uncertainties": uncertainties,
+                },
+            )
+            verdict = decision_obj.get("verdict")
+        except Exception as exc:  # pragma: no cover - defensive degradation
+            errors.append(f"cash_safety: {type(exc).__name__}")
+            verdict = "ABSTAIN"
+
+    # Normalize & sort signals (keep business advisor focused on climate + blocks)
+    routed_signals: List[Dict[str, Any]] = []
+    block_signals: List[Dict[str, Any]] = []
+    for raw in raw_signals:
+        try:
+            sig = _to_signal(raw, default_date=ref_iso)
+            if kind_norm == "finance":
+                sig = _apply_precheck_to_signal(sig, user_id=user_id, reference_date=ref_iso)
+                payload = sig.model_dump()
+                routed_signals.append(payload)
+            else:
+                is_climate = _match_agent_group(sig.agent, BUSINESS_ADVISOR_AGENTS)
+                if is_climate:
+                    routed_signals.append(sig.model_dump())
+                elif sig.blocked or sig.priority_tier == PRIORITY_BLOCK:
+                    routed_signals.append(sig.model_dump())
+            if sig.blocked or sig.priority_tier == PRIORITY_BLOCK:
+                block_signals.append(sig.model_dump())
+        except Exception as exc:  # pragma: no cover - defensive degradation
+            errors.append(f"signal_normalize: {type(exc).__name__}")
+
+    routed_signals = _sort_signals(routed_signals)
+    block_signals = _sort_signals(block_signals)
+
+    block_reasons: List[str] = list((prechecks or {}).get("block_reasons") or [])
+    if decision_override and decision_override.get("block_reasons"):
+        for r in decision_override["block_reasons"]:
+            if r not in block_reasons:
+                block_reasons.append(str(r))
+
+    blocked = bool((prechecks or {}).get("blocked", False)) or bool(
+        decision_override and decision_override.get("blocked")
+    )
+    must_not_buy = bool(blocked or verdict in ("WARN", "ABSTAIN"))
+    reason_text = _build_deterministic_reason(verdict, decision_obj, prechecks, block_reasons)
+
+    item_suffix = f" {proposed_item}" if proposed_item else ""
+    if must_not_buy:
+        guardrail_directive = (
+            f"Do NOT buy{item_suffix}: {reason_text}. "
+            "(TriVeda deterministic guardrail; advisors cannot override.)"
+        )
+    elif verdict == "ASK":
+        guardrail_directive = (
+            f"ASK FIRST before buying{item_suffix}: {reason_text} "
+            "(TriVeda deterministic guardrail; advisors cannot override.)"
+        )
+    else:
+        guardrail_directive = ""
+
+    categories_present = sorted({str(s.get("agent") or "").lower() for s in routed_signals if s.get("agent")})
+
+    summary_lines: List[str] = []
+    if guardrail_directive:
+        summary_lines.append(f"GUARDRAIL: {guardrail_directive}")
+    if verdict:
+        summary_lines.append(f"Cash-Safety Verdict: {verdict}")
+    if prechecks and prechecks.get("existing_stock_ok"):
+        summary_lines.append(f"Existing godown stock for {proposed_item or 'item'} is already OK.")
+
+    # Include concise top signals per advisor kind
+    if kind_norm == "finance":
+        header = "TriVeda Finance Signals (market, stock, expiry, supplier):"
+    else:
+        header = "TriVeda Business Signals (weather, event, critical blocks):"
+    summary_lines.append(header)
+    for sig in routed_signals[:8]:
+        summary_lines.append(_format_signal_line(sig))
+    if not routed_signals:
+        summary_lines.append("- No active signals available.")
+
+    return {
+        "advisor_kind": kind_norm,
+        "user_id": user_id,
+        "reference_date": ref_iso,
+        "verdict": verdict,
+        "blocked": blocked,
+        "block_reasons": block_reasons,
+        "must_not_buy": must_not_buy,
+        "reason": reason_text,
+        "guardrail_directive": guardrail_directive,
+        "advisors_can_override": False,
+        "cash_safety": (
+            {
+                "verdict": verdict,
+                "reason": (decision_obj or {}).get("reason"),
+                "summary": (decision_obj or {}).get("summary"),
+                "question": (decision_obj or {}).get("question"),
+                "spending_advice_allowed": verdict != "ABSTAIN" and not blocked,
+            }
+            if verdict is not None
+            else None
+        ),
+        "prechecks": prechecks,
+        "signals": routed_signals,
+        "blocks": block_signals,
+        "categories_present": categories_present,
+        "summary_text": "\n".join(summary_lines),
+        "degraded": len(errors) > 0,
+        "errors": errors,
+    }
+
+
+def apply_triveda_guardrail_to_reply(
+    reply_text: str,
+    signal_ctx: Optional[Dict[str, Any]],
+    language: str = "en",
+) -> str:
+    """Deterministically enforce TriVeda guardrails and surface signals in advisor replies."""
+    base = (reply_text or "").strip()
+    if not signal_ctx:
+        return base
+
+    parts: List[str] = []
+    directive = str(signal_ctx.get("guardrail_directive") or "").strip()
+    if directive and (signal_ctx.get("must_not_buy") or signal_ctx.get("verdict") == "ASK"):
+        parts.append(f"⚠️ {directive}")
+
+    if base:
+        parts.append(base)
+
+    summary_text = str(signal_ctx.get("summary_text") or "").strip()
+    if summary_text:
+        # Avoid repeating the GUARDRAIL line twice if we already prepended it
+        signal_lines = [
+            line for line in summary_text.splitlines() if not line.startswith("GUARDRAIL:")
+        ]
+        if signal_lines:
+            label = "ట్రైవేద సంకేతాలు:" if language == "te" else "TriVeda Context Signals:"
+            parts.append(f"{label}\n" + "\n".join(signal_lines))
+
+    return "\n\n".join(parts)

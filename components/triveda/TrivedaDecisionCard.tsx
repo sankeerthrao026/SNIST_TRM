@@ -179,7 +179,7 @@ const VERDICT_META: Record<
 };
 
 export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: TrivedaDecisionCardProps) {
-  const { entries, language } = useApp();
+  const { entries, language, retryLoadUserData, refreshBackendData } = useApp();
   const isAlertsMode = mode === 'alerts';
 
   const expectedLedgerPaise = useMemo(() => {
@@ -472,6 +472,14 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
             ? 'Already confirmed earlier (duplicate suppressed).'
             : 'Confirmed and saved to ledger.'
         );
+        if (!data.replay) {
+          try {
+            await retryLoadUserData();
+            await refreshBackendData();
+          } catch {
+            // Confirm already succeeded on the server; UI will reflect it on next sync.
+          }
+        }
       } else if (data.blocking_flags && data.blocking_flags.length > 0) {
         setDraftErrorMsg(`Blocked: ${data.blocking_flags.join(', ')}`);
       }

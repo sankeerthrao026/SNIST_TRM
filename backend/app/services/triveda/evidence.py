@@ -7,6 +7,7 @@ Never auto-commits.
 
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -14,6 +15,8 @@ from typing import Any, Dict, List, Optional
 from app.services.triveda.monitoring import record_event
 from app.services.triveda.money import format_paise_inr
 from app.services.triveda.store import triveda_store
+
+logger = logging.getLogger(__name__)
 
 DRAFT_COLLECTION = "evidence_drafts"
 CONFIRMED_COLLECTION = "evidence_confirmed"
@@ -159,31 +162,45 @@ def create_draft(user_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _record_in_existing_logbook(user_id: str, record: Dict[str, Any]) -> Optional[str]:
-    """Optionally attach confirmed record to the existing single ledger (logbook_service)."""
-    try:
-        from app.models.schemas import LogbookCreate
-        from app.services.logbook_service import logbook_service
+def _record_in_existing_logbook(user_id: str, record: Dict[str, Any]) -> str:
+    """Attach a confirmed TriVeda record to the existing single ledger (logbook_service).
 
-        amount_paise = record["amount_paise"]
-        # Convert exact integer paise only at the boundary of the legacy logbook schema.
-        rupees_exact = amount_paise / 100
-        direction = record.get("direction", "outflow")
-        tx_type = "income" if direction == "inflow" else "expense"
-        entry = logbook_service.add_entry(
-            user_id,
-            LogbookCreate(
-                date=record["date"],
-                amount=rupees_exact,
-                type=tx_type,
-                category=record["entry_type"],
-                note=record.get("note") or f"{record['counterparty']} ({record['entry_type']})",
-                tags=["triveda_confirmed", f"idem:{record['idempotency_key'][:12]}"],
-            ),
-        )
-        return entry.id
-    except Exception:
-        return None
+    Uses the full idempotency key tag to prevent duplicate writes even across retries.
+    Raises on persistence failure so confirm_draft never silently drops a ledger write.
+    """
+    from app.models.schemas import LogbookCreate
+    from app.services.logbook_service import logbook_service
+
+    idem_key = _normalize_text(record.get("idempotency_key"))
+    idem_tag = f"idem:{idem_key}" if idem_key else ""
+    if idem_tag:
+        for existing in logbook_service.get_entries(user_id):
+            if idem_tag in (existing.tags or []):
+                return existing.id
+
+    amount_paise = record["amount_paise"]
+    # Convert exact integer paise only at the boundary of the legacy logbook schema.
+    rupees_exact = amount_paise / 100
+    direction = _normalize_text(record.get("direction") or "outflow").lower()
+    entry_type = _normalize_text(record.get("entry_type")).upper()
+    tx_type = "income" if direction == "inflow" else "expense"
+
+    tags = ["triveda_confirmed", f"entry_type:{entry_type.lower()}"]
+    if idem_tag:
+        tags.append(idem_tag)
+
+    entry = logbook_service.add_entry(
+        user_id,
+        LogbookCreate(
+            date=record["date"],
+            amount=rupees_exact,
+            type=tx_type,
+            category=entry_type,
+            note=record.get("note") or f"{record['counterparty']} ({entry_type})",
+            tags=tags,
+        ),
+    )
+    return entry.id
 
 
 def confirm_draft(
@@ -254,7 +271,9 @@ def confirm_draft(
                 val = corrections[key]
                 if key == "entry_type":
                     val = _normalize_text(val).upper()
-                elif key in ("date", "counterparty", "direction", "note"):
+                elif key == "direction":
+                    val = _normalize_text(val).lower()
+                elif key in ("date", "counterparty", "note"):
                     val = _normalize_text(val)
                 candidate[key] = val
 
@@ -308,7 +327,19 @@ def confirm_draft(
     }
 
     if commit_to_logbook:
-        confirmed_record["ledger_entry_id"] = _record_in_existing_logbook(user_id, confirmed_record)
+        try:
+            confirmed_record["ledger_entry_id"] = _record_in_existing_logbook(user_id, confirmed_record)
+        except Exception:
+            logger.exception("Failed to write confirmed TriVeda entry %s to logbook", draft_id)
+            record_event(user_id, "error", latency_ms=(time.perf_counter() - t0) * 1000.0)
+            return {
+                "status": "ERROR",
+                "committed": False,
+                "replay": False,
+                "reason": "ledger_write_failed",
+                "blocking_flags": ["ledger_write_failed"],
+                "draft": candidate,
+            }
 
     triveda_store.upsert_record(user_id, CONFIRMED_COLLECTION, draft_id, confirmed_record)
 

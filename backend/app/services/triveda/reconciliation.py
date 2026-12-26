@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from decimal import Decimal
 from typing import Any, Dict, Optional
 
 from app.services.triveda.monitoring import record_event
@@ -19,6 +20,20 @@ from app.services.triveda.money import ensure_int_paise, format_paise_inr
 from app.services.triveda.store import triveda_store
 
 COLLECTION = "cash_counts"
+
+
+def compute_expected_ledger_paise(user_id: str) -> int:
+    """Compute net expected cash from the single existing logbook ledger in exact integer paise."""
+    from app.services.logbook_service import logbook_service
+
+    net_paise = 0
+    for entry in logbook_service.get_entries(user_id):
+        amount_paise = int((Decimal(str(entry.amount)) * 100).to_integral_value())
+        if entry.type == "income":
+            net_paise += amount_paise
+        else:
+            net_paise -= amount_paise
+    return net_paise
 
 
 def reconcile_cash(
