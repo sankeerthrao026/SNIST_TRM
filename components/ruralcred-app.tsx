@@ -8,12 +8,12 @@ import {
   Calculator,
   ChevronDown,
   ChevronRight,
-  CircleHelp,
+  ChevronUp,
   FileBarChart,
   FileText,
-  Languages,
-  LayoutDashboard,
+  Home,
   Menu,
+  MessageSquare,
   MoreHorizontal,
   Settings,
   ShieldAlert,
@@ -22,12 +22,9 @@ import {
   TrendingUp,
   WalletCards,
   X,
-  Mic,
   LogOut,
-  AlertCircle,
   RefreshCw,
   Award,
-  Landmark,
   MapPin,
   Store,
   Warehouse,
@@ -65,86 +62,47 @@ interface NavItem {
   id: string;
   name: string;
   nameTe: string;
-  nameHi?: string;
+  nameHi: string;
   icon: React.ComponentType<{ className?: string }>;
-  badge?: string;
   isRisk?: boolean;
 }
 
-interface NavSection {
-  heading: string;
-  headingTe: string;
-  headingHi?: string;
-  items: NavItem[];
+// Primary 5 items (4 direct + "More")
+const primaryNavItems: NavItem[] = [
+  { id: 'Overview', name: 'Home', nameTe: 'హోమ్', nameHi: 'होम', icon: Home },
+  { id: 'money-trail', name: 'My Money', nameTe: 'నా డబ్బు', nameHi: 'मेरा पैसा', icon: WalletCards },
+  { id: 'Finance Advisor', name: 'Ask Advisor', nameTe: 'సలహాదారు', nameHi: 'सलाहकार', icon: MessageSquare },
+  { id: 'market', name: 'My Business', nameTe: 'నా వ్యాపారం', nameHi: 'मेरा व्यापार', icon: Store },
+];
+
+// ALL remaining existing screens kept reachable under "More" — zero features removed
+const moreNavItems: NavItem[] = [
+  { id: 'Business Advisor', name: 'Business Advisor', nameTe: 'వ్యాపార సలహాదారు', nameHi: 'व्यापार सलाहकार', icon: Sparkles },
+  { id: 'Digital Logbook', name: 'Digital Logbook', nameTe: 'డిజిటల్ లాగ్‌బుక్', nameHi: 'डिजिटल लॉगबुक', icon: BookOpen },
+  { id: 'Cash Flow', name: 'Cash Flow', nameTe: 'నగదు ప్రవాహం', nameHi: 'नकदी प्रवाह', icon: TrendingUp },
+  { id: 'Financial Analytics', name: 'Financial Analytics', nameTe: 'ఆర్థిక విశ్లేషణ', nameHi: 'वित्तीय विश्लेषण', icon: FileBarChart },
+  { id: 'Credit Score', name: 'Readiness Score', nameTe: 'ఆర్థిక ఆరోగ్య స్కోరు', nameHi: 'तैयारी स्कोर', icon: ShieldCheck },
+  { id: 'Scheme Matching', name: 'Schemes', nameTe: 'ప్రభుత్వ పథకాలు', nameHi: 'सरकारी योजनाएं', icon: Award },
+  { id: 'Risk Alerts', name: 'Risk Alerts', nameTe: 'రిస్క్ హెచ్చరికలు', nameHi: 'जोखिम अलर्ट', icon: ShieldAlert, isRisk: true },
+  { id: 'godown', name: 'Godown & Quality', nameTe: 'గోడౌన్ & నాణ్యత', nameHi: 'गोदाम और गुणवत्ता', icon: Warehouse },
+  { id: 'Business Plan', name: 'Business Plan', nameTe: 'వ్యాపార ప్రణాళిక', nameHi: 'व्यवसाय योजना', icon: FileText },
+  { id: 'Business Profile', name: 'Business Profile', nameTe: 'వ్యాపార ప్రొఫైల్', nameHi: 'व्यवसाय प्रोफ़ाइल', icon: BriefcaseBusiness },
+  { id: 'Settings', name: 'Settings', nameTe: 'సెట్టింగ్‌లు', nameHi: 'सेटिंग्स', icon: Settings },
+];
+
+const allNavItems: NavItem[] = [...primaryNavItems, ...moreNavItems];
+
+function getNavLabel(item: NavItem, language: string): string {
+  if (language === 'te') return item.nameTe;
+  if (language === 'hi') return item.nameHi;
+  return item.name;
 }
 
-const navigationSections: NavSection[] = [
-  {
-    heading: 'Overview',
-    headingTe: 'సమీక్ష',
-    items: [
-      { id: 'Overview', name: 'Dashboard', nameTe: 'డాష్‌బోర్డ్', icon: LayoutDashboard },
-    ],
-  },
-  {
-    heading: 'Advisors',
-    headingTe: 'AI సలహాదారులు',
-    items: [
-      { id: 'Finance Advisor', name: 'Financial Advisor', nameTe: 'ఆర్థిక సలహాదారు', icon: Calculator },
-      { id: 'Business Advisor', name: 'Business Advisor', nameTe: 'వ్యాపార సలహాదారు', icon: Sparkles },
-    ],
-  },
-  {
-    heading: 'Financial',
-    headingTe: 'ఆర్థిక నిర్వహణ',
-    items: [
-      { id: 'Digital Logbook', name: 'Digital Logbook', nameTe: 'డిజిటల్ లాగ్‌బుక్', icon: BookOpen },
-      { id: 'money-trail', name: 'Money Trail', nameTe: 'మనీ ట్రెయిల్', nameHi: 'मनी ट्रेल', icon: WalletCards },
-      { id: 'Cash Flow', name: 'Cash Flow', nameTe: 'నగదు ప్రవాహం', icon: TrendingUp },
-      { id: 'Financial Analytics', name: 'Financial Analytics', nameTe: 'ఆర్థిక విశ్లేషణ', icon: FileBarChart },
-      { id: 'Credit Score', name: 'Financial Health / Credit', nameTe: 'ఆర్థిక ఆరోగ్యం / క్రెడిట్', icon: ShieldCheck },
-    ],
-  },
-  {
-    heading: 'Business',
-    headingTe: 'వ్యాపార వృద్ధి',
-    headingHi: 'व्यापार वृद्धि',
-    items: [
-      { id: 'Business Profile', name: 'Business Profile', nameTe: 'వ్యాపార ప్రొఫైల్', nameHi: 'व्यवसाय प्रोफ़ाइल', icon: BriefcaseBusiness },
-      { id: 'Business Plan', name: 'Bank Business Plan', nameTe: 'బ్యాంక్ వ్యాపార ప్రణాళిక', nameHi: 'बैंक व्यवसाय योजना', icon: FileText },
-    ],
-  },
-  {
-    heading: 'Market & Supply',
-    headingTe: 'మార్కెట్ & సరఫరా',
-    headingHi: 'बाज़ार और आपूर्ति',
-    items: [
-      { id: 'market', name: 'Market & Map', nameTe: 'మార్కెట్ & మ్యాప్', nameHi: 'बाज़ार और नक्शा', icon: Store },
-      { id: 'godown', name: 'Godown & Quality', nameTe: 'గోడౌన్ & నాణ్యత', nameHi: 'गोदाम और गुणवत्ता', icon: Warehouse },
-    ],
-  },
-  {
-    heading: 'Government / Funding',
-    headingTe: 'ప్రభుత్వ పథకాలు & నిధులు',
-    items: [
-      { id: 'Scheme Matching', name: 'Scheme Matching', nameTe: 'ప్రభుత్వ పథకాల సరిపోలిక', icon: Award },
-    ],
-  },
-  {
-    heading: 'Risk',
-    headingTe: 'రిస్క్ & రక్షణలు',
-    items: [
-      { id: 'Risk Alerts', name: 'Risk Alerts', nameTe: 'రిస్క్ హెచ్చరికలు', icon: ShieldAlert, isRisk: true },
-    ],
-  },
-  {
-    heading: 'System',
-    headingTe: 'సిస్టమ్',
-    items: [
-      { id: 'Settings', name: 'Settings', nameTe: 'సెట్టింగ్‌లు', icon: Settings },
-    ],
-  },
-];
+function getMoreLabel(language: string): string {
+  if (language === 'te') return 'మరిన్ని';
+  if (language === 'hi') return 'और देखें';
+  return 'More';
+}
 
 function Brand() {
   return (
@@ -168,10 +126,19 @@ function Sidebar({
   open: boolean;
   setOpen: (value: boolean) => void;
 }) {
-  const { profile, language, detectedRisks, dictionary } = useApp();
+  const { profile, language, detectedRisks } = useApp();
   const { user, signOut, exitDemo, isDemo } = useAuth();
   const isTe = language === 'te';
   const isHi = language === 'hi';
+
+  const isMoreItemActive = moreNavItems.some((item) => item.id === active);
+  const [moreExpanded, setMoreExpanded] = useState<boolean>(isMoreItemActive);
+
+  useEffect(() => {
+    if (isMoreItemActive) {
+      setMoreExpanded(true);
+    }
+  }, [isMoreItemActive]);
 
   const initials = (profile?.name || user?.name || user?.email?.split('@')[0] || (isDemo ? 'Anita Sharma' : 'Entrepreneur'))
     .split(' ')
@@ -208,81 +175,101 @@ function Sidebar({
           </Button>
         </div>
 
-        <div className="mt-6 flex flex-1 flex-col gap-4 overflow-y-auto pr-1">
-          {navigationSections.map((section) => (
-            <div key={section.heading}>
-              <p className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500">
-                {isTe ? section.headingTe : isHi && section.headingHi ? section.headingHi : section.heading}
-              </p>
-              <div className="flex flex-col gap-0.5">
-                {section.items.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = active === item.id;
+        {/* Clean 5-item primary navigation */}
+        <div className="mt-6 flex flex-1 flex-col gap-2 overflow-y-auto pr-1">
+          <div className="flex flex-col gap-1.5">
+            {primaryNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = active === item.id;
 
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => {
-                        setActive(item.id);
-                        setOpen(false);
-                      }}
-                      className={`group relative flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition-all duration-150 cursor-pointer ${
-                        isActive
-                          ? 'bg-primary text-primary-foreground font-semibold shadow-xs'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-slate-100'
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    setActive(item.id);
+                    setOpen(false);
+                  }}
+                  className={`group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-semibold transition-all duration-150 cursor-pointer min-h-12 ${
+                    isActive
+                      ? 'bg-primary text-primary-foreground shadow-xs'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-white/5 dark:hover:text-white'
+                  }`}
+                >
+                  <Icon
+                    className={`size-5 shrink-0 transition-transform duration-150 group-hover:scale-105 ${
+                      isActive ? 'text-primary-foreground' : 'text-slate-500 group-hover:text-slate-900 dark:text-slate-400 dark:group-hover:text-white'
+                    }`}
+                  />
+                  <span className="flex-1 truncate">{getNavLabel(item, language)}</span>
+                </button>
+              );
+            })}
+
+            {/* 5th main item: expandable More section with ALL other tools */}
+            <button
+              type="button"
+              onClick={() => setMoreExpanded((prev) => !prev)}
+              aria-expanded={moreExpanded}
+              className={`group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-semibold transition-all duration-150 cursor-pointer min-h-12 ${
+                isMoreItemActive && !moreExpanded
+                  ? 'bg-primary/15 text-primary'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-white/5 dark:hover:text-white'
+              }`}
+            >
+              <MoreHorizontal className="size-5 shrink-0 text-slate-500 dark:text-slate-400" />
+              <span className="flex-1 truncate">{getMoreLabel(language)}</span>
+              {detectedRisks.length > 0 && !moreExpanded && (
+                <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {detectedRisks.length}
+                </span>
+              )}
+              {moreExpanded ? (
+                <ChevronUp className="size-4 shrink-0 text-slate-400" />
+              ) : (
+                <ChevronDown className="size-4 shrink-0 text-slate-400" />
+              )}
+            </button>
+          </div>
+
+          {moreExpanded && (
+            <div className="mt-1 ml-2 flex flex-col gap-0.5 border-l border-slate-200 dark:border-white/10 pl-2">
+              {moreNavItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = active === item.id;
+
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActive(item.id);
+                      setOpen(false);
+                    }}
+                    className={`group relative flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition-all duration-150 cursor-pointer ${
+                      isActive
+                        ? 'bg-primary text-primary-foreground font-semibold shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <Icon
+                      className={`size-4 shrink-0 ${
+                        isActive ? 'text-primary-foreground' : 'text-slate-500 group-hover:text-slate-900 dark:text-slate-400 dark:group-hover:text-slate-100'
                       }`}
-                    >
-                      <Icon
-                        className={`size-4 shrink-0 transition-transform duration-150 group-hover:scale-110 ${
-                          isActive ? 'text-primary-foreground' : 'text-slate-500 group-hover:text-slate-900 dark:text-slate-400 dark:group-hover:text-slate-100'
-                        }`}
-                      />
-                      <span className="flex-1 truncate">
-                        {isTe ? item.nameTe : isHi && item.nameHi ? item.nameHi : item.name}
+                    />
+                    <span className="flex-1 truncate">{getNavLabel(item, language)}</span>
+                    {item.isRisk && detectedRisks.length > 0 && (
+                      <span className="rounded-full bg-rose-600 px-1.5 py-0.2 text-[10px] font-bold text-white shadow-2xs">
+                        {detectedRisks.length}
                       </span>
-
-                      {item.badge && (
-                        <span
-                          className={`rounded-md px-1.5 py-0.2 text-[9px] font-bold tracking-wider uppercase ${
-                            isActive
-                              ? 'bg-primary-foreground/20 text-primary-foreground'
-                              : 'bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300'
-                          }`}
-                        >
-                          {item.badge}
-                        </span>
-                      )}
-
-                      {item.isRisk && detectedRisks.length > 0 && (
-                        <span className="rounded-full bg-rose-600 px-1.5 py-0.2 text-[10px] font-bold text-white shadow-2xs">
-                          {detectedRisks.length}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-          ))}
+          )}
         </div>
 
         {/* User Card & Sign Out at Bottom */}
         <div className="border-t border-slate-200 dark:border-white/10 pt-4 flex flex-col gap-2">
-          <button
-            onClick={() => {
-              setActive('Settings');
-              setOpen(false);
-            }}
-            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-all duration-150 cursor-pointer ${
-              active === 'Settings'
-                ? 'bg-primary text-primary-foreground font-semibold shadow-xs'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-slate-100'
-            }`}
-          >
-            <Settings className="size-4 shrink-0" />
-            <span className="flex-1 text-left">{isTe ? 'సెట్టింగ్‌లు' : 'Settings'}</span>
-          </button>
-
           <button
             onClick={() => {
               setActive('Business Profile');
@@ -294,8 +281,12 @@ function Sidebar({
               {initials}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">{profile?.name || user?.name || user?.email?.split('@')[0] || (isDemo ? 'Anita Sharma' : 'Entrepreneur')}</p>
-              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">{profile?.businessName || (isDemo ? 'Sharma Dairy Farm' : 'My Enterprises')}</p>
+              <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                {profile?.name || user?.name || user?.email?.split('@')[0] || (isDemo ? 'Anita Sharma' : 'Entrepreneur')}
+              </p>
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                {profile?.businessName || (isDemo ? 'Sharma Dairy Farm' : isTe ? 'నా వ్యాపారం' : isHi ? 'मेरा व्यापार' : 'My Business')}
+              </p>
             </div>
             <ChevronRight className="size-4 text-slate-400 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-slate-600 dark:text-slate-500 dark:group-hover:text-slate-300" />
           </button>
@@ -307,7 +298,7 @@ function Sidebar({
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 transition-all duration-150 cursor-pointer active:scale-[0.98]"
             >
               <LogOut className="size-3.5" />
-              <span>{isTe ? 'డెమో ముగించు' : 'Exit Demo'}</span>
+              <span>{isTe ? 'డెమో ముగించు' : isHi ? 'डेमो बंद करें' : 'Exit Demo'}</span>
             </button>
           ) : (
             <button
@@ -316,7 +307,7 @@ function Sidebar({
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-rose-600 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-400 dark:hover:bg-rose-500/10 transition-all duration-150 cursor-pointer active:scale-[0.98]"
             >
               <LogOut className="size-3.5" />
-              <span>{isTe ? 'లాగ్ అవుట్' : 'Sign Out'}</span>
+              <span>{isTe ? 'లాగ్ అవుట్' : isHi ? 'लॉग आउट' : 'Sign Out'}</span>
             </button>
           )}
         </div>
@@ -325,126 +316,293 @@ function Sidebar({
   );
 }
 
+function MobileBottomNav({
+  active,
+  setActive,
+  moreOpen,
+  setMoreOpen,
+}: {
+  active: string;
+  setActive: (value: string) => void;
+  moreOpen: boolean;
+  setMoreOpen: (value: boolean) => void;
+}) {
+  const { language, detectedRisks } = useApp();
+  const isMoreItemActive = moreNavItems.some((item) => item.id === active);
+
+  return (
+    <>
+      {/* More Bottom Sheet for Mobile */}
+      {moreOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden flex flex-col justify-end">
+          <button
+            type="button"
+            aria-label="Close more menu"
+            onClick={() => setMoreOpen(false)}
+            className="absolute inset-0 bg-foreground/30 backdrop-blur-xs"
+          />
+          <div className="relative z-10 max-h-[75vh] overflow-y-auto rounded-t-3xl border-t bg-card p-5 pb-24 shadow-xl">
+            <div className="flex items-center justify-between mb-4 pb-3 border-b">
+              <h2 className="text-base font-bold font-sora text-foreground">
+                {getMoreLabel(language)}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setMoreOpen(false)}
+                aria-label="Close"
+                className="grid size-9 place-items-center rounded-full bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {moreNavItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = active === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActive(item.id);
+                      setMoreOpen(false);
+                    }}
+                    className={`relative flex items-center gap-2.5 rounded-2xl border p-3.5 text-left text-xs font-semibold min-h-12 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                        : 'bg-background text-foreground border-border/80 hover:bg-muted'
+                    }`}
+                  >
+                    <Icon
+                      className={`size-4 shrink-0 ${
+                        isActive ? 'text-primary-foreground' : 'text-primary'
+                      }`}
+                    />
+                    <span className="truncate flex-1">{getNavLabel(item, language)}</span>
+                    {item.isRisk && detectedRisks.length > 0 && (
+                      <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        {detectedRisks.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fixed Phone-First Bottom Navigation Bar */}
+      <nav
+        aria-label="Main navigation"
+        className="fixed bottom-0 inset-x-0 z-50 lg:hidden border-t bg-card/95 backdrop-blur-md shadow-lg"
+      >
+        <div className="grid grid-cols-5 items-stretch">
+          {primaryNavItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = active === item.id && !moreOpen;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setActive(item.id);
+                }}
+                className={`flex flex-col items-center justify-center gap-1 min-h-14 px-1 py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  isActive
+                    ? 'text-primary bg-primary/10'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Icon className="size-5 shrink-0" />
+                <span className="truncate max-w-full leading-tight">
+                  {getNavLabel(item, language)}
+                </span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setMoreOpen(!moreOpen)}
+            aria-expanded={moreOpen}
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-14 px-1 py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+              moreOpen || isMoreItemActive
+                ? 'text-primary bg-primary/10'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <MoreHorizontal className="size-5 shrink-0" />
+            <span className="truncate max-w-full leading-tight">
+              {getMoreLabel(language)}
+            </span>
+            {detectedRisks.length > 0 && (
+              <span className="absolute top-1.5 right-3 size-2 rounded-full bg-rose-600" />
+            )}
+          </button>
+        </div>
+      </nav>
+    </>
+  );
+}
+
 function MainContent({ active, setActive }: { active: string; setActive: (value: string) => void }) {
-  const { profile, language, detectedRisks, dictionary } = useApp();
+  const { profile, language, dictionary } = useApp();
   const { user, isDemo } = useAuth();
   const isTe = language === 'te';
   const isHi = language === 'hi';
 
+  const displayName =
+    profile?.name ||
+    user?.name ||
+    user?.email?.split('@')[0] ||
+    (isDemo ? 'Anita Sharma' : 'Entrepreneur');
+
   const pageCopy: Record<string, { eyebrow: string; title: string; description: string }> = {
     Overview: {
-      eyebrow: new Date().toLocaleDateString(isTe ? 'te-IN' : 'en-IN', {
+      eyebrow: new Date().toLocaleDateString(isTe ? 'te-IN' : isHi ? 'hi-IN' : 'en-IN', {
         weekday: 'long',
         day: 'numeric',
         month: 'long',
         year: 'numeric',
       }),
-      title: isTe ? `నమస్కారం, ${profile?.name || user?.name || user?.email?.split('@')[0] || (isDemo ? 'Anita Sharma' : 'Entrepreneur')}` : `Good morning, ${profile?.name || user?.name || user?.email?.split('@')[0] || (isDemo ? 'Anita Sharma' : 'Entrepreneur')}`,
+      title: isTe
+        ? `నమస్కారం, ${displayName}`
+        : isHi
+          ? `नमस्ते, ${displayName}`
+          : `Good morning, ${displayName}`,
       description: isTe
-        ? 'మీ గ్రామీణ వ్యాపారం యొక్క సమగ్ర ఆర్థిక స్థితి మరియు మార్కెట్ అవకాశాల సమాచారం.'
-        : "Here's a clear, grounded view of how your rural enterprise is performing today.",
+        ? 'మీ గ్రామీణ వ్యాపారం యొక్క ఆర్థిక స్థితి మరియు మార్కెట్ అవకాశాల సమాచారం.'
+        : isHi
+          ? 'आपके व्यापार की स्थिति और बाज़ार के अवसरों की सरल जानकारी।'
+          : "Here's a clear view of how your business is doing today.",
     },
     'Business Profile': {
       eyebrow: dictionary.onboarding.title,
-      title: isTe ? 'వ్యాపార ప్రొఫైల్ & వివరాలు' : 'Business Profile & Onboarding',
+      title: isTe ? 'వ్యాపార ప్రొఫైల్ & వివరాలు' : isHi ? 'व्यवसाय प्रोफ़ाइल' : 'Business Profile',
       description: isTe
         ? 'మీ వ్యాపార స్థలం, రంగం మరియు పెట్టుబడి వివరాలను సరిచూసుకోండి.'
-        : 'Keep your location, category, and margin capital current to structure tailored loans.',
+        : isHi
+          ? 'अपने स्थान, व्यापार प्रकार और पूंजी की जानकारी अपडेट रखें।'
+          : 'Keep your location, business type, and savings up to date.',
     },
     'Digital Logbook': {
       eyebrow: dictionary.logbook.title,
-      title: isTe ? 'డిజిటల్ లాగ్‌బుక్ & లెడ్జర్' : 'Digital Logbook & Ledger',
+      title: isTe ? 'డిజిటల్ లాగ్‌బుక్' : isHi ? 'डिजिटल लॉगबुक' : 'Digital Logbook',
       description: isTe
-        ? 'రోజువారీ ఆదాయం మరియు ఖర్చులను రికార్డు చేసి రుణ అర్హతను పెంచుకోండి.'
-        : 'A simple, reliable record of your daily business transactions with voice & manual inputs.',
+        ? 'రోజువారీ ఆదాయం మరియు ఖర్చులను రికార్డు చేయండి.'
+        : isHi
+          ? 'अपनी रोज़ की कमाई और खर्च का सरल हिसाब रखें।'
+          : 'A simple record of your daily income and spending with voice or typing.',
     },
     'Business Plan': {
       eyebrow: dictionary.businessPlan.title,
-      title: isTe ? 'బ్యాంక్-సిద్ధ వ్యాపార ప్రణాళిక' : 'Bank-Ready Business Plan',
+      title: isTe ? 'బ్యాంక్ వ్యాపార ప్రణాళిక' : isHi ? 'बैंक व्यवसाय योजना' : 'Bank-Ready Business Plan',
       description: isTe
-        ? 'ఆర్థిక గణాంకాలు మరియు మార్కెట్ సలహాను కలిపి తయారుచేసిన ప్రణాళిక.'
-        : 'Consolidated proposal synthesizing deterministic finance and local market advisory.',
+        ? 'బ్యాంక్ రుణం కోసం సిద్ధం చేసిన మీ వ్యాపార ప్రణాళిక.'
+        : isHi
+          ? 'बैंक ऋण के लिए तैयार आपकी व्यापार योजना।'
+          : 'Simple loan-ready plan combining your numbers and local advice.',
     },
     'Financial Analytics': {
       eyebrow: dictionary.finance.title,
-      title: isTe ? 'ఆర్థిక విశ్లేషణ & త్రైమాసిక వాయిదాలు' : 'Financial Analytics & Amortization',
+      title: isTe ? 'ఆర్థిక విశ్లేషణ & వాయిదాలు' : isHi ? 'वित्तीय विश्लेषण' : 'Financial Analytics & Repayment Check',
       description: isTe
-        ? 'నియమాధారిత ప్రాజెక్ట్ వ్యయం, రుణ అర్హత మరియు మారటోరియం గణాంకాలు.'
-        : 'Transparent deterministic loan structuring, EMI calculations, and health score.',
+        ? 'ప్రాజెక్ట్ వ్యయం, రుణ అర్హత మరియు తిరిగి చెల్లింపుల వివరాలు.'
+        : isHi
+          ? 'प्रोजेक्ट लागत, ऋण पात्रता और किस्तों का सरल हिसाब।'
+          : 'Clear loan math, repayment check, and health breakdown.',
     },
     'money-trail': {
-      eyebrow: isTe ? 'ఆర్థిక నిర్వహణ' : isHi ? 'वित्तीय प्रबंधन' : 'Financial',
+      eyebrow: isTe ? 'నా డబ్బు' : isHi ? 'मेरा पैसा' : 'My Money',
       title: isTe ? 'మనీ ట్రెయిల్' : isHi ? 'मनी ट्रेल' : 'Money Trail',
       description: isTe
-        ? 'నగదు, UPI, అప్పు మరియు బిల్లుల వారీగా ప్రతి రూపాయి రాకపోకలను పారదర్శకంగా ట్రాక్ చేయండి.'
+        ? 'నగదు, UPI, అప్పు మరియు బిల్లుల వారీగా ప్రతి రూపాయిని ట్రాక్ చేయండి.'
         : isHi
-          ? 'नकद, UPI, उधार और बिल के अनुसार हर रुपये की आवक और जावक को पारदर्शी ढंग से ट्रैक करें।'
-          : 'Track every rupee in and out separated honestly by cash, UPI, credit, and bills.',
+          ? 'नकद, UPI, उधार और बिल के अनुसार हर रुपये की आवक और जावक ट्रैक करें।'
+          : 'Track every rupee in and out across cash, UPI, credit, and bills.',
     },
     'Cash Flow': {
       eyebrow: dictionary.logbook.netCashFlow,
-      title: isTe ? 'నగదు ప్రవాహ విశ్లేషణ' : 'Cash Flow Analytics',
+      title: isTe ? 'నగదు ప్రవాహం' : isHi ? 'नकदी प्रवाह' : 'Cash Flow',
       description: isTe
-        ? 'నగదు నిల్వలు, రాబడులు మరియు వ్యయాల సమగ్ర పర్యవేక్షణ.'
-        : 'Monitor incoming revenue, operational outflows, and liquid reserves.',
+        ? 'ఆదాయం, ఖర్చులు మరియు మిగిలిన నగదు నిల్వల వివరాలు.'
+        : isHi
+          ? 'कमाई, खर्च और बची हुई नकदी की सरल निगरानी।'
+          : 'See money coming in, money going out, and what is left over.',
     },
     'Business Advisor': {
       eyebrow: dictionary.businessAdvisor.title,
-      title: isTe ? 'స్థానిక AI వ్యాపార సలహాదారు' : 'Grounded AI Business Advisor',
+      title: isTe ? 'స్థానిక వ్యాపార సలహాదారు' : isHi ? 'व्यापार सलाहकार' : 'Local Business Advisor',
       description: isTe
-        ? 'జిల్లా స్థాయి బెంచ్‌మార్క్‌లు, మార్కెట్ గిరాకీ మరియు SWOT విశ్లేషణ.'
-        : 'Hyper-local business intelligence grounded in authentic rural district benchmarks.',
+        ? 'మీ జిల్లా మార్కెట్ ధరలు, డిమాండ్ మరియు వ్యాపార సలహాలు.'
+        : isHi
+          ? 'आपके ज़िले की बाज़ार कीमतें, मांग और व्यापारिक सलाह।'
+          : 'Local market advice based on your district prices and demand.',
     },
     'Finance Advisor': {
       eyebrow: dictionary.finance.title,
-      title: isTe ? 'ఆర్థిక సలహాదారు' : 'Deterministic Finance Advisor',
+      title: isTe ? 'రుణ & ఆర్థిక సలహాదారు' : isHi ? 'ऋण और वित्तीय सलाहकार' : 'Ask Advisor',
       description: isTe
-        ? 'ఖచ్చితమైన ప్రభుత్వ నిబంధనల ప్రకారం రుణం, వడ్డీ మరియు వాయిదాల ప్రణాళిక.'
-        : 'Standard government guidelines applied with zero hallucination. 100% deterministic math.',
+        ? 'రుణం, వడ్డీ మరియు వాయిదాల గురించి మీకు కావాల్సిన ప్రశ్న అడగండి.'
+        : isHi
+          ? 'ऋण, ब्याज और किस्तों के बारे में अपना सवाल पूछें।'
+          : 'Ask about your loan, interest, repayment check, or schemes in plain words.',
     },
     'Scheme Matching': {
       eyebrow: dictionary.nav.schemeMatching,
-      title: isTe ? 'ప్రభుత్వ పథకాల సరిపోలిక' : 'Government Scheme Matching',
+      title: isTe ? 'ప్రభుత్వ పథకాలు' : isHi ? 'सरकारी योजनाएं' : 'Government Schemes',
       description: isTe
-        ? 'NBCFDC, MUDRA మరియు ఇతర అధికారిక రుణ పథకాల పూర్తి వివరాలు.'
-        : 'Explore authentic statutory credit schemes matching your capital and business profile.',
+        ? 'మీ వ్యాపారానికి సరిపోయే ప్రభుత్వ రుణ పథకాల వివరాలు.'
+        : isHi
+          ? 'आपके व्यापार के लिए उपयुक्त सरकारी ऋण योजनाओं की जानकारी।'
+          : 'Explore government loan schemes that fit your business and savings.',
     },
     'Credit Score': {
       eyebrow: dictionary.finance.healthScoreTitle,
-      title: isTe ? 'ఆర్థిక ఆరోగ్య స్కోరు' : 'Rule-Based Financial Health Score',
+      title: isTe ? 'ఆర్థిక ఆరోగ్య స్కోరు' : isHi ? 'तैयारी स्कोर' : 'Readiness Score',
       description: isTe
-        ? 'లాగ్‌బుక్ రికార్డులు, లాభాల మార్జిన్ ఆధారంగా పారదర్శక 0–100 స్కోరు.'
-        : 'Transparent 0–100 business scoring with explicit weights (No black-box ML).',
+        ? 'లాగ్‌బుక్ రికార్డులు మరియు లాభాల ఆధారంగా మీ స్కోరు.'
+        : isHi
+          ? 'लॉगबुक और मुनाफे के आधार पर आपका 0–100 स्वास्थ्य स्कोर।'
+          : 'Simple 0–100 health score showing how ready you are for a loan.',
     },
     'Risk Alerts': {
       eyebrow: dictionary.risk.title,
-      title: isTe ? 'రిస్క్ హెచ్చరికలు & AI పరిష్కారాలు' : 'Risk Alerts & Safeguards',
+      title: isTe ? 'రిస్క్ హెచ్చరికలు' : isHi ? 'जोखिम अलर्ट' : 'Risk Alerts',
       description: isTe
-        ? 'నియమాధారిత ఆర్థిక రిస్కుల గుర్తింపు మరియు తగిన చర్యల ప్రణాళిక.'
-        : 'Deterministic invariant rule evaluation with friendly, localized action steps.',
+        ? 'సమస్యలు ముందే గుర్తించి తగిన చర్యలు తీసుకోండి.'
+        : isHi
+          ? 'पैसे से जुड़े जोखिम पहले से समझें और सही कदम उठाएं।'
+          : 'Early warnings and simple steps to keep your business safe.',
     },
     market: {
-      eyebrow: isTe ? 'మార్కెట్ & సరఫరా' : isHi ? 'बाज़ार और आपूर्ति' : 'Market & Supply',
+      eyebrow: isTe ? 'నా వ్యాపారం' : isHi ? 'मेरा व्यापार' : 'My Business',
       title: isTe ? 'మార్కెట్ & మ్యాప్' : isHi ? 'बाज़ार और नक्शा' : 'Market & Map',
       description: isTe
-        ? 'సమీప హోల్‌సేల్ మార్కెట్లు, ధరల పోకడలు మరియు తెలంగాణ మ్యాప్.'
+        ? 'సమీప హోల్‌సేల్ మార్కెట్లు మరియు ధరల పోకడలు.'
         : isHi
-          ? 'आसपास के थोक बाज़ार, कीमतों के रुझान और तेलंगाना नक्शा।'
-          : 'Nearby wholesale markets, price trends, and interactive sourcing map.',
+          ? 'आसपास के थोक बाज़ार और कीमतों के रुझान।'
+          : 'Nearby wholesale markets, prices, and local map.',
     },
     godown: {
-      eyebrow: isTe ? 'మార్కెట్ & సరఫరా' : isHi ? 'बाज़ार और आपूर्ति' : 'Market & Supply',
+      eyebrow: isTe ? 'నా వ్యాపారం' : isHi ? 'मेरा व्यापार' : 'My Business',
       title: isTe ? 'గోడౌన్ & నాణ్యత' : isHi ? 'गोदाम और गुणवत्ता' : 'Godown & Quality',
       description: isTe
-        ? 'స్టాక్ స్థాయిలు, గడువు హెచ్చరికలు మరియు సప్లయర్ నాణ్యత ట్రాకింగ్.'
+        ? 'స్టాక్ స్థాయిలు మరియు గడువు హెచ్చరికలు.'
         : isHi
-          ? 'स्टॉक स्तर, समाप्ति अलर्ट और आपूर्तिकर्ता गुणवत्ता ट्रैकिंग।'
-          : 'Inventory levels, expiry alerts, and supplier quality tracking.',
+          ? 'स्टॉक स्तर, समाप्ति अलर्ट और गुणवत्ता ट्रैकिंग।'
+          : 'Track stock levels, expiry dates, and supplier quality.',
     },
     Settings: {
-      eyebrow: isTe ? 'కాన్ఫిగరేషన్' : 'Configuration',
-      title: isTe ? 'సెట్టింగ్‌లు & ప్రొఫైల్' : 'Settings & Preferences',
-      description: isTe ? 'భాష మరియు ఇన్‌పుట్ పద్ధతులను నిర్వహించండి.' : 'Manage language, voice preference, and rural persona.',
+      eyebrow: isTe ? 'సెట్టింగ్‌లు' : isHi ? 'सेटिंग्स' : 'Settings',
+      title: isTe ? 'సెట్టింగ్‌లు & భాష' : isHi ? 'सेटिंग्स और भाषा' : 'Settings & Language',
+      description: isTe
+        ? 'భాష మరియు వాయిస్ సెట్టింగ్‌లను మార్చుకోండి.'
+        : isHi
+          ? 'अपनी भाषा और आवाज़ की पसंद चुनें।'
+          : 'Manage your language, voice, and theme preferences.',
     },
   };
 
@@ -456,8 +614,8 @@ function MainContent({ active, setActive }: { active: string; setActive: (value:
       {active !== 'Overview' && (
         <div className="mb-7">
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">{copy.eyebrow}</p>
-          <h1 className="mt-2 text-3xl font-bold font-sora tracking-tight text-foreground">{copy.title}</h1>
-          <p className="mt-1.5 max-w-2xl text-xs text-muted-foreground leading-relaxed">
+          <h1 className="mt-2 text-2xl sm:text-3xl font-bold font-sora tracking-tight text-foreground">{copy.title}</h1>
+          <p className="mt-1.5 max-w-2xl text-xs sm:text-sm text-muted-foreground leading-relaxed">
             {copy.description}
           </p>
         </div>
@@ -488,6 +646,7 @@ function MainContent({ active, setActive }: { active: string; setActive: (value:
 function RuralCredAppInner() {
   const [active, setActive] = useState('Overview');
   const [open, setOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const {
     language,
     setLanguage,
@@ -497,10 +656,6 @@ function RuralCredAppInner() {
     detectedRisks,
     pendingRiskHandoff,
     dismissRiskHandoff,
-    dictionary,
-    backendMode,
-    backendLoading,
-    refreshBackendData,
     syncStatus,
     pendingSyncCount,
     isOnline,
@@ -525,20 +680,12 @@ function RuralCredAppInner() {
     .slice(0, 2)
     .toUpperCase() || 'E';
 
-  const getGreeting = () => {
-    const hour = new Date().getHours();
-    if (hour < 12) return isTe ? 'శుభోదయం' : 'Good morning';
-    if (hour < 17) return isTe ? 'శుభ మధ్యాహ్నం' : 'Good afternoon';
-    return isTe ? 'శుభ సాయంత్రం' : 'Good evening';
-  };
-
   return (
     <div className="min-h-screen bg-background text-foreground lg:flex overflow-x-hidden">
       <Sidebar active={active} setActive={setActive} open={open} setOpen={setOpen} />
 
-      <main className="min-w-0 flex-1 flex flex-col lg:pl-[272px] min-h-screen overflow-x-hidden">
+      <main className="min-w-0 flex-1 flex flex-col lg:pl-[272px] min-h-screen pb-24 lg:pb-0 overflow-x-hidden">
         {/* Header Bar */}
-
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b bg-background/90 backdrop-blur-md px-4 sm:px-8 transition-colors">
           <div className="flex items-center gap-3">
             <Button
@@ -551,27 +698,13 @@ function RuralCredAppInner() {
               <Menu className="size-5" />
             </Button>
             {(() => {
-              const getActiveBreadcrumb = (activeId: string) => {
-                for (const section of navigationSections) {
-                  const found = section.items.find((i) => i.id === activeId);
-                  if (found) {
-                    return {
-                      section: isTe ? section.headingTe : isHi && section.headingHi ? section.headingHi : section.heading,
-                      item: isTe ? found.nameTe : isHi && found.nameHi ? found.nameHi : found.name,
-                    };
-                  }
-                }
-                return { section: isTe ? 'వర్క్‌స్పేస్' : 'Workspace', item: activeId };
-              };
-              const breadcrumb = getActiveBreadcrumb(active);
-
+              const found = allNavItems.find((i) => i.id === active);
+              const itemLabel = found ? getNavLabel(found, language) : active;
               return (
                 <div className="hidden text-xs text-muted-foreground sm:flex items-center gap-1.5">
                   <span className="font-semibold text-foreground/80 font-sora">RuralCred</span>
                   <ChevronRight className="size-3 text-muted-foreground/40" />
-                  <span className="text-muted-foreground">{breadcrumb.section}</span>
-                  <ChevronRight className="size-3 text-muted-foreground/40" />
-                  <span className="font-semibold text-primary">{breadcrumb.item}</span>
+                  <span className="font-semibold text-primary">{itemLabel}</span>
                   {profile?.location && (
                     <span className="hidden md:inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full bg-muted/80 text-muted-foreground font-medium border border-border/70 ml-2">
                       <MapPin className="size-3 text-primary" />
@@ -591,12 +724,26 @@ function RuralCredAppInner() {
             <div
               title={
                 !isOnline
-                  ? (isTe ? 'ఆఫ్‌లైన్ మోడ్ — మార్పులు స్థానికంగా సేవ్ చేయబడతాయి' : 'Offline mode — changes saved locally')
+                  ? isTe
+                    ? 'ఆఫ్‌లైన్ మోడ్ — మార్పులు స్థానికంగా సేవ్ చేయబడతాయి'
+                    : isHi
+                      ? 'ऑफ़लाइन मोड — बदलाव फ़ोन में सुरक्षित रहेंगे'
+                      : 'Offline mode — changes saved locally'
                   : syncStatus === 'syncing'
-                    ? (isTe ? 'సింక్ అవుతోంది...' : 'Syncing offline changes...')
+                    ? isTe
+                      ? 'సింక్ అవుతోంది...'
+                      : isHi
+                        ? 'सिंक हो रहा है...'
+                        : 'Syncing offline changes...'
                     : pendingSyncCount > 0
-                      ? (isTe ? `${pendingSyncCount} మార్పులు సింక్ కోసం వేచి ఉన్నాయి` : `${pendingSyncCount} change(s) pending sync`)
-                      : (isTe ? 'అన్నీ సింక్ చేయబడ్డాయి' : 'All changes synced')
+                      ? isTe
+                        ? `${pendingSyncCount} మార్పులు సింక్ కోసం వేచి ఉన్నాయి`
+                        : `${pendingSyncCount} change(s) pending sync`
+                      : isTe
+                        ? 'అన్నీ సింక్ చేయబడ్డాయి'
+                        : isHi
+                          ? 'सब सेव है'
+                          : 'All changes saved'
               }
               className={`hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                 !isOnline
@@ -612,14 +759,14 @@ function RuralCredAppInner() {
                 <>
                   <WifiOff className="size-3" />
                   <span>
-                    {isTe ? 'ఆఫ్‌లైన్' : 'Offline'}
+                    {isTe ? 'ఆఫ్‌లైన్' : isHi ? 'ऑफ़लाइन' : 'Offline'}
                     {pendingSyncCount > 0 ? ` (${pendingSyncCount})` : ''}
                   </span>
                 </>
               ) : syncStatus === 'syncing' ? (
                 <>
                   <RefreshCw className="size-3 animate-spin" />
-                  <span>{isTe ? 'సింక్ అవుతోంది' : 'Syncing'}</span>
+                  <span>{isTe ? 'సింక్ అవుతోంది' : isHi ? 'सिंक हो रहा है' : 'Syncing'}</span>
                 </>
               ) : pendingSyncCount > 0 ? (
                 <>
@@ -629,7 +776,7 @@ function RuralCredAppInner() {
               ) : (
                 <>
                   <CheckCircle2 className="size-3" />
-                  <span>{isTe ? 'సింక్' : 'Synced'}</span>
+                  <span>{isTe ? 'సేవ్ అయింది' : isHi ? 'सेव है' : 'Saved'}</span>
                 </>
               )}
             </div>
@@ -652,7 +799,7 @@ function RuralCredAppInner() {
                 </button>
               ))}
             </div>
- 
+
             {/* Theme Toggle (Dark ↔ Light) */}
             <button
               type="button"
@@ -660,8 +807,12 @@ function RuralCredAppInner() {
               aria-label={theme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
               title={
                 theme === 'dark'
-                  ? (isTe ? 'లైట్ థీమ్‌కు మారండి' : 'Switch to Light Theme')
-                  : (isTe ? 'డార్క్ థీమ్‌కు మారండి' : 'Switch to Dark Theme')
+                  ? isTe
+                    ? 'లైట్ థీమ్‌కు మారండి'
+                    : 'Switch to Light Theme'
+                  : isTe
+                    ? 'డార్క్ థీమ్‌కు మారండి'
+                    : 'Switch to Dark Theme'
               }
               className="flex items-center justify-center size-8 rounded-lg border bg-card text-muted-foreground hover:text-foreground hover:bg-muted transition-all duration-150 cursor-pointer active:scale-95 shadow-2xs"
             >
@@ -690,13 +841,13 @@ function RuralCredAppInner() {
             {/* Settings Quick Access Icon */}
             <button
               onClick={() => setActive('Settings')}
-              className={`p-2 rounded-lg transition-all duration-150 cursor-pointer active:scale-95 ${
+              className={`hidden sm:flex p-2 rounded-lg transition-all duration-150 cursor-pointer active:scale-95 ${
                 active === 'Settings'
                   ? 'text-primary bg-primary/10 shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground hover:bg-muted'
               }`}
               aria-label="Settings"
-              title={isTe ? 'సెట్టింగ్‌లు' : 'Settings'}
+              title={isTe ? 'సెట్టింగ్‌లు' : isHi ? 'सेटिंग्स' : 'Settings'}
             >
               <Settings className="size-4" />
             </button>
@@ -716,7 +867,7 @@ function RuralCredAppInner() {
                   {profile?.name || user?.name || user?.email?.split('@')[0] || (isDemo ? 'Anita Sharma' : 'Entrepreneur')}
                 </span>
                 <span className="text-[10px] text-muted-foreground block truncate max-w-28">
-                  {profile?.businessName || (isDemo ? 'Sharma Dairy Farm' : 'My Enterprises')}
+                  {profile?.businessName || (isDemo ? 'Sharma Dairy Farm' : isTe ? 'నా వ్యాపారం' : isHi ? 'मेरा व्यापार' : 'My Business')}
                 </span>
               </div>
             </button>
@@ -729,7 +880,7 @@ function RuralCredAppInner() {
                 className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 transition-all duration-150 ml-1 border border-amber-500/20 shadow-2xs cursor-pointer active:scale-[0.98]"
               >
                 <LogOut className="size-3.5" />
-                <span className="hidden sm:inline">{isTe ? 'డెమో ముగించు' : 'Exit Demo'}</span>
+                <span className="hidden sm:inline">{isTe ? 'డెమో ముగించు' : isHi ? 'डेमो बंद' : 'Exit Demo'}</span>
               </button>
             ) : (
               <button
@@ -754,8 +905,8 @@ function RuralCredAppInner() {
               <ShieldAlert className="size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <div>
                 <p className="font-bold text-amber-900 dark:text-amber-200">
-                  {isTe ? 'రిస్క్ నియమం ట్రిగ్గర్ అయింది: ' : 'Risk Alert Triggered: '}
-                  {isTe ? pendingRiskHandoff.titleTe : pendingRiskHandoff.title} ({pendingRiskHandoff.primaryRisk.ruleCode})
+                  {isTe ? 'రిస్క్ హెచ్చరిక: ' : isHi ? 'जोखिम अलर्ट: ' : 'Risk Alert: '}
+                  {isTe ? pendingRiskHandoff.titleTe : pendingRiskHandoff.title}
                 </p>
                 <p className="text-amber-800/90 dark:text-amber-300/90 mt-0.5">
                   {isTe ? pendingRiskHandoff.causeTe : pendingRiskHandoff.cause}
@@ -770,7 +921,7 @@ function RuralCredAppInner() {
                   onClick={() => setActive('Finance Advisor')}
                   className="h-7 text-xs border-amber-500/40 text-amber-900 dark:text-amber-200 hover:bg-amber-500/20"
                 >
-                  {isTe ? 'ఫైనాన్స్ అడ్వైజర్ తెరవండి' : 'Open Finance Advisor'}
+                  {isTe ? 'సలహాదారును తెరవండి' : isHi ? 'सलाहकार खोलें' : 'Ask Advisor'}
                 </Button>
               )}
               <button
@@ -790,6 +941,14 @@ function RuralCredAppInner() {
           <MainContent active={active} setActive={setActive} />
         </div>
       </main>
+
+      {/* Phone-first 5-item bottom navigation */}
+      <MobileBottomNav
+        active={active}
+        setActive={setActive}
+        moreOpen={moreOpen}
+        setMoreOpen={setMoreOpen}
+      />
     </div>
   );
 }

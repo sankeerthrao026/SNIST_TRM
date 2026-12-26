@@ -12,7 +12,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.auth import AuthContext, get_auth_context
-from app.services.triveda import climate, expiry, godown, suppliers, trends, wholesale
+from app.services.triveda import (
+    business_comparison,
+    climate,
+    expiry,
+    godown,
+    suppliers,
+    trends,
+    wholesale,
+)
 from app.services.triveda.context_bus import (
     build_context_snapshot,
     evaluate_purchase_proposal,
@@ -56,6 +64,14 @@ class EvaluatePurchaseRequest(BaseModel):
     extra_uncertainties: Optional[List[Dict[str, Any]]] = Field(default=None)
     source_agent: str = "wholesale"
     message: Optional[str] = None
+
+
+class BusinessCompareRequest(BaseModel):
+    profile: Dict[str, Any] = Field(default_factory=dict)
+    requested_category: Optional[str] = None
+    user_query: Optional[str] = None
+    cash_flow_monthly_paise: int = 0
+    top_k: int = Field(default=3, ge=2, le=3)
 
 
 @router.get("/wholesale")
@@ -233,6 +249,23 @@ def post_evaluate_purchase(
             extra_uncertainties=payload.extra_uncertainties,
             source_agent=payload.source_agent,
             message=payload.message,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/business-compare")
+def post_business_compare(
+    payload: BusinessCompareRequest,
+    auth: AuthContext = Depends(get_auth_context),
+) -> Dict[str, Any]:
+    try:
+        requested = payload.requested_category or payload.user_query
+        return business_comparison.compare_businesses(
+            profile=payload.profile,
+            requested_category=requested,
+            cash_flow_monthly_paise=payload.cash_flow_monthly_paise,
+            top_k=payload.top_k,
         )
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -15,6 +15,7 @@ import {
 import { ConversationHistoryModal } from '@/components/ai/ConversationHistoryModal';
 import { ApiLimitBar } from '@/components/triveda/ApiLimitBar';
 import { ClimateEventsPanel } from '@/components/triveda/ClimateEventsPanel';
+import { SimpleAdvisorReply, isOfflineProvider } from '@/components/triveda/SimpleAdvisorReply';
 import {
   isSpeechRecognitionSupported,
   isMediaRecordingSupported,
@@ -72,10 +73,120 @@ import { MissingInformationCard } from '@/components/checklist/MissingInformatio
 import { ScenarioSimulatorCard } from '@/components/simulator/ScenarioSimulatorCard';
 import { MultiYearProjectionTable } from '@/components/projections/MultiYearProjectionTable';
 import { exportBusinessAnalysisToPdf, BusinessAnalysisReportData } from '@/lib/export/business-analysis-pdf';
+import { exportPlanToPdf } from '@/lib/export/pdf';
+import { generateUnifiedBusinessPlan, BusinessPlanRequest, UnifiedBusinessPlan } from '@/lib/finance/plan';
 import { evaluateBusinessFeasibility } from '@/lib/finance/feasibility';
 import { runScenarioComparisonSuite } from '@/lib/finance/scenarios';
 import { calculateMultiYearProjection } from '@/lib/finance/engine';
 import { evaluateMissingInformation } from '@/lib/finance/checklist';
+
+export interface BusinessCompareOption {
+  domain: string;
+  name: string;
+  scale_label: string;
+  startup_cost_paise: number;
+  margin_used_paise: number;
+  loan_needed_paise: number;
+  monthly_emi_paise: number;
+  interest_rate_annual_percent: number;
+  tenure_months: number;
+  emi_label: string;
+  profit_after_emi_year1_paise: number;
+  profit_after_emi_year3_paise: number;
+  profit_after_emi_year5_paise: number;
+  monthly_net_after_emi_year1_paise: number;
+  break_even_months: number | null;
+  risk_level: 'LOW' | 'MEDIUM' | 'HIGH';
+  risk_factors: string[];
+  demand_note: string;
+  data_source: string;
+  synthetic: boolean;
+  assumptions: string[];
+  weak_data_note: string;
+  score_paise: number;
+}
+
+export interface BusinessCompareResponse {
+  top_options: BusinessCompareOption[];
+  requested_option: BusinessCompareOption | null;
+  alternative_beats_choice: boolean;
+  recommendation_message: string | null;
+  follow_up_question: string | null;
+  margin_capital_paise: number;
+  has_active_loan: boolean;
+  cash_flow_monthly_paise: number;
+  assumed_interest_rate_percent: number;
+  assumed_tenure_months: number;
+  data_source: string;
+  synthetic: boolean;
+  weak_data_note: string;
+  profile_modified: boolean;
+}
+
+function resolveTrivedaApiBase(): string {
+  const envUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+  if (envUrl && envUrl.trim()) {
+    const normalized = envUrl.trim().replace(/\/+$/, '');
+    return normalized.endsWith('/api') ? normalized : `${normalized}/api`;
+  }
+  if (typeof window !== 'undefined') {
+    return `${window.location.protocol}//${window.location.hostname}:8000/api`;
+  }
+  return 'http://127.0.0.1:8000/api';
+}
+
+function formatPaiseInr(paise: number): string {
+  const sign = paise < 0 ? '-' : '';
+  const rupees = Math.round(Math.abs(paise) / 100);
+  return `${sign}₹${rupees.toLocaleString('en-IN')}`;
+}
+
+function isStartOrPlanBusinessQuery(text: string): boolean {
+  const lower = text.toLowerCase().trim();
+  return (
+    /\b(start|starting|begin|launch|open|plan\s+to\s+start|best\s+plan|which\s+business|compare\s+business|business\s+idea|new\s+business|business\s+plan)\b/i.test(
+      lower
+    ) || /(ప్రారంభ|మొదలు|ఏ\s+వ్యాపారం|బెస్ట్\s+ప్లాన్|కొత్త\s+వ్యాపారం|పోలిక)/.test(text)
+  );
+}
+
+function parseYesNoReply(text: string): 'yes' | 'no' | null {
+  const clean = text.toLowerCase().replace(/[.,!?'"()]/g, '').trim();
+  if (
+    /^(yes|y|yeah|yep|sure|ok|okay|yes make plan|make plan|make a plan|go ahead|proceed|అవును|సరే|ప్లాన్ చేయండి)$/.test(
+      clean
+    )
+  ) {
+    return 'yes';
+  }
+  if (
+    /^(no|n|nope|nah|no keep my choice|keep my choice|keep original|decline|skip|వద్దు|కాదు|నా ఎంపికే ఉంచండి)$/.test(
+      clean
+    )
+  ) {
+    return 'no';
+  }
+  return null;
+}
+
+function mapDomainToPlanCategory(option: BusinessCompareOption): string {
+  switch (option.domain) {
+    case 'dairy_farming':
+      return 'Dairy';
+    case 'retail_shop':
+      return 'Kirana';
+    case 'poultry_farming':
+      return 'Poultry';
+    case 'tailoring_garments':
+      return 'Tailoring';
+    case 'handloom_weaving':
+      return 'Weaving';
+    case 'agri_processing':
+      return 'Agri Processing';
+    default:
+      return option.name;
+  }
+}
 
 export interface AdvisorMessage {
   id: string;
@@ -172,6 +283,7 @@ export function BusinessAdvisorScreen() {
   const userId = user?.id || 'demo-user';
   const t = dictionary.businessAdvisor;
   const isTe = language === 'te';
+  const isHi = language === 'hi';
 
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<BusinessAdvisorOutput | null>(null);
@@ -202,6 +314,16 @@ export function BusinessAdvisorScreen() {
   const [autoPlayVoice, setAutoPlayVoice] = useState<boolean>(false);
   const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
   const [loadingTtsMsgId, setLoadingTtsMsgId] = useState<string | null>(null);
+
+  // TriVeda Business Comparison State
+  const [businessComparison, setBusinessComparison] = useState<BusinessCompareResponse | null>(null);
+  const [comparisonLoading, setComparisonLoading] = useState(false);
+  const [comparisonDecision, setComparisonDecision] = useState<'idle' | 'accepted' | 'declined'>('idle');
+  const [generatingSuggestedPlan, setGeneratingSuggestedPlan] = useState(false);
+  const [generatedSuggestedPlan, setGeneratedSuggestedPlan] = useState<{
+    plan: UnifiedBusinessPlan;
+    option: BusinessCompareOption;
+  } | null>(null);
 
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -572,12 +694,168 @@ export function BusinessAdvisorScreen() {
     }
   };
 
+  // Trigger Business Comparison against TriVeda backend (gracefully degrades if offline)
+  const fetchBusinessComparison = async (queryText: string) => {
+    setComparisonLoading(true);
+    setComparisonDecision('idle');
+    setGeneratedSuggestedPlan(null);
+    try {
+      const apiBase = resolveTrivedaApiBase();
+      const authHeaders = await getClientAuthHeaders(user?.id, { 'Content-Type': 'application/json' });
+      const monthlyCashFlowRupees = Math.max(0, Math.round(totalIncome - totalExpenses));
+      const res = await fetch(`${apiBase}/triveda/business-compare`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          profile: {
+            name: profile.name,
+            businessName: profile.businessName,
+            location: selectedLocation,
+            category: selectedCategory,
+            gender: profile.gender || 'female',
+            marginCapital: profile.marginCapital ?? 50000,
+            hasActiveLoan: Boolean(profile.hasActiveLoan),
+          },
+          user_query: queryText,
+          cash_flow_monthly_paise: monthlyCashFlowRupees * 100,
+          top_k: 3,
+        }),
+      });
+      if (!res.ok) {
+        return;
+      }
+      const result: BusinessCompareResponse = await res.json();
+      setBusinessComparison(result);
+    } catch {
+      // Gracefully degrade when offline or backend unreachable
+    } finally {
+      setComparisonLoading(false);
+    }
+  };
+
+  // Accept suggested alternative -> generate plan & enable PDF export WITHOUT modifying saved profile
+  const handleAcceptSuggestedPlan = async () => {
+    const suggested = businessComparison?.top_options?.[0];
+    if (!suggested || generatingSuggestedPlan) return;
+
+    setComparisonDecision('accepted');
+    setGeneratingSuggestedPlan(true);
+
+    const planCategory = mapDomainToPlanCategory(suggested);
+    const startupRupees = Math.round(suggested.startup_cost_paise / 100);
+    const marginRupees = Math.round(suggested.margin_used_paise / 100);
+    const loanRupees = Math.round(suggested.loan_needed_paise / 100);
+
+    const payload: BusinessPlanRequest = {
+      entrepreneurName: profile.name || user?.name || 'Entrepreneur',
+      businessName: `${suggested.name} (Draft Plan)`,
+      location: selectedLocation,
+      category: planCategory,
+      gender: profile.gender || 'female',
+      socialCategory: profile.socialCategory || 'OBC',
+      annualFamilyIncome: profile.annualFamilyIncome,
+      isNewEnterprise: true,
+      marginCapital: marginRupees > 0 ? marginRupees : profile.marginCapital || 50000,
+      loanAmount: loanRupees,
+      projectCost: startupRupees,
+      monthlyRevenueEstimate: totalIncome > 0 ? totalIncome : undefined,
+      monthlyExpenseEstimate: totalExpenses > 0 ? totalExpenses : undefined,
+      language: isTe ? 'te' : 'en',
+      hasUdyamRegistration: profile.hasUdyamRegistration,
+    };
+
+    try {
+      const authHeaders = await getClientAuthHeaders(user?.id, { 'Content-Type': 'application/json' });
+      const res = await fetch('/api/ai/business-plan', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(payload),
+      });
+      const planData: UnifiedBusinessPlan = res.ok
+        ? await res.json()
+        : generateUnifiedBusinessPlan(payload);
+
+      setGeneratedSuggestedPlan({ plan: planData, option: suggested });
+      exportPlanToPdf(planData);
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `biz-plan-yes-${Date.now()}`,
+          role: 'assistant',
+          content: isTe
+            ? `${suggested.name} కోసం డ్రాఫ్ట్ బిజినెస్ ప్లాన్ రూపొందించి PDF డౌన్‌లోడ్ ప్రారంభించబడింది (అంచనా ఆధారితం, హామీ కాదు). మీ సేవ్ చేసిన ప్రొఫైల్ మార్చబడలేదు.`
+            : `Draft Business Plan generated for ${suggested.name} and PDF export started (assumption-based estimates, not guaranteed). Your saved profile has NOT been modified.`,
+          timestamp: formatTime(Date.now()),
+        },
+      ]);
+    } catch {
+      const fallback = generateUnifiedBusinessPlan(payload);
+      setGeneratedSuggestedPlan({ plan: fallback, option: suggested });
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `biz-plan-fallback-${Date.now()}`,
+          role: 'assistant',
+          content: isTe
+            ? `${suggested.name} కోసం లోకల్ డ్రాఫ్ట్ బిజినెస్ ప్లాన్ సిద్ధంగా ఉంది. మీ సేవ్ చేసిన ప్రొఫైల్ మార్చబడలేదు.`
+            : `Local draft Business Plan is ready for ${suggested.name}. Use the Export PDF button above to download it. Your saved profile has NOT been modified.`,
+          timestamp: formatTime(Date.now()),
+        },
+      ]);
+    } finally {
+      setGeneratingSuggestedPlan(false);
+    }
+  };
+
+  // Decline suggested alternative -> keep user's original choice cleanly
+  const handleDeclineSuggestedPlan = () => {
+    const originalName = businessComparison?.requested_option?.name || selectedCategory;
+    setComparisonDecision('declined');
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `biz-plan-no-${Date.now()}`,
+        role: 'assistant',
+        content: isTe
+          ? `సరే, మీ అసలు ఎంపికైన ${originalName} తోనే కొనసాగుదాం. మీ ప్రొఫైల్ మార్చబడలేదు.`
+          : `Understood — we will keep your original choice (${originalName}) and continue planning from there. Your saved profile remains unchanged.`,
+        timestamp: formatTime(Date.now()),
+      },
+    ]);
+  };
+
   // Send a follow-up conversational question
   const handleSendFollowUp = async (questionText: string) => {
     const cleanText = questionText.trim();
     if (!cleanText || isFollowUpLoading) return;
 
     setInputText('');
+
+    // Handle direct Yes / No text or voice reply when alternative comparison awaits decision
+    if (businessComparison?.alternative_beats_choice && comparisonDecision === 'idle') {
+      const decision = parseYesNoReply(cleanText);
+      if (decision) {
+        const userReplyMsg: AdvisorMessage = {
+          id: `user-decision-${Date.now()}`,
+          role: 'user',
+          content: cleanText,
+          timestamp: formatTime(Date.now()),
+        };
+        setMessages((prev) => [...prev, userReplyMsg]);
+        if (decision === 'yes') {
+          await handleAcceptSuggestedPlan();
+        } else {
+          handleDeclineSuggestedPlan();
+        }
+        return;
+      }
+    }
+
+    // In parallel, run deterministic business comparison when asking to start/plan a business
+    if (isStartOrPlanBusinessQuery(cleanText)) {
+      void fetchBusinessComparison(cleanText);
+    }
 
     let convId = activeConversationId;
     const isNewConv = !convId;
@@ -938,11 +1216,11 @@ export function BusinessAdvisorScreen() {
           <div className="flex items-center gap-2">
             <Compass className="size-4 text-primary" />
             <h3 className="text-xs font-bold uppercase tracking-wider text-foreground font-sora">
-              {isTe ? 'హైపర్-లోకల్ పరిశోధన పారామితులు' : 'Hyper-Local RAG Query Parameters'}
+              {isTe ? 'స్థానిక మార్కెట్ ఫిల్టర్లు' : isHi ? 'स्थानीय बाज़ार फ़िल्टर' : 'Local Market Filters'}
             </h3>
           </div>
           <span className="text-[11px] text-muted-foreground">
-            {isTe ? 'పరిశీలించడానికి మార్చండి' : 'Select district, category & season to re-query RAG'}
+            {isTe ? 'వివరాలను మార్చి మళ్ళీ చూడండి' : isHi ? 'ज़िला, व्यापार या मौसम बदलकर देखें' : 'Change district, business, or season to refresh'}
           </span>
         </div>
 
@@ -1200,13 +1478,15 @@ export function BusinessAdvisorScreen() {
                       </h3>
                       <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
                         <Sparkles className="size-2.5" />
-                        RAG Grounded
+                        {isTe ? 'స్థానిక డేటా' : isHi ? 'स्थानीय डेटा' : 'Local Data'}
                       </span>
                     </div>
                     <p className="text-[11px] text-muted-foreground">
                       {isTe
-                        ? `${selectedLocation} • ${selectedCategory} కోసం నిరంతర సంభాషణ`
-                        : `Contextual RAG session for ${selectedCategory} in ${selectedLocation}`}
+                        ? `${selectedLocation} • ${selectedCategory} కోసం స్థానిక సలహా`
+                        : isHi
+                          ? `${selectedLocation} • ${selectedCategory} के लिए स्थानीय सलाह`
+                          : `Local data advice for ${selectedCategory} in ${selectedLocation}`}
                     </p>
                   </div>
                 </div>
@@ -1268,6 +1548,218 @@ export function BusinessAdvisorScreen() {
 
               {/* Chat Message Stream */}
               <div className="p-4 sm:p-6 flex flex-col gap-4 max-h-[600px] overflow-y-auto bg-background/50">
+                {/* TriVeda Top 2–3 Business Comparison Card */}
+                {comparisonLoading && (
+                  <div className="rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs text-primary flex items-center gap-2">
+                    <Loader2 className="size-3.5 animate-spin shrink-0" />
+                    <span>
+                      {isTe
+                        ? 'వ్యాపార ఎంపికల గణిత పోలిక జరుగుతోంది...'
+                        : 'Comparing rural business options using assumption-based benchmarks...'}
+                    </span>
+                  </div>
+                )}
+
+                {businessComparison && businessComparison.top_options.length > 0 && (
+                  <div
+                    className="rounded-2xl border border-emerald-500/30 bg-card p-4 shadow-xs space-y-3"
+                    data-testid="business-comparison-card"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border/50">
+                      <div className="flex items-center gap-2">
+                        <Layers className="size-4 text-emerald-600 shrink-0" />
+                        <h4 className="text-xs sm:text-sm font-bold font-sora text-foreground">
+                          {isTe
+                            ? `టాప్ ${businessComparison.top_options.length} వ్యాపార పోలిక`
+                            : `Top ${businessComparison.top_options.length} Business Comparison`}
+                        </h4>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {businessComparison.synthetic && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                            <Info className="size-2.5" />
+                            Synthetic / Assumption-Based
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Alternative Beats Choice Banner */}
+                    {businessComparison.alternative_beats_choice && businessComparison.recommendation_message && (
+                      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2.5">
+                        <p className="text-xs text-foreground leading-relaxed font-medium">
+                          {businessComparison.recommendation_message}
+                        </p>
+                        <p className="text-xs font-bold text-foreground">
+                          {businessComparison.follow_up_question || 'Should I make a plan for this?'}
+                        </p>
+                        {comparisonDecision === 'idle' ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={generatingSuggestedPlan}
+                              onClick={() => void handleAcceptSuggestedPlan()}
+                              className="h-8 text-xs font-semibold cursor-pointer gap-1.5"
+                            >
+                              {generatingSuggestedPlan ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="size-3.5" />
+                              )}
+                              <span>{isTe ? 'అవును, ప్లాన్ చేయండి' : 'Yes, Make Plan'}</span>
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={generatingSuggestedPlan}
+                              onClick={handleDeclineSuggestedPlan}
+                              className="h-8 text-xs font-semibold cursor-pointer"
+                            >
+                              {isTe ? 'వద్దు, నా ఎంపికే ఉంచండి' : 'No, Keep My Choice'}
+                            </Button>
+                            <span className="text-[10px] text-muted-foreground">
+                              {isTe
+                                ? 'లేదా "yes" / "no" అని టైప్ లేదా వాయిస్ ద్వారా చెప్పండి.'
+                                : 'Or reply "yes" / "no" by text or voice.'}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              {comparisonDecision === 'accepted'
+                                ? isTe
+                                  ? 'సూచించిన వ్యాపారానికి డ్రాఫ్ట్ ప్లాన్ సిద్ధంగా ఉంది (ప్రొఫైల్ మారలేదు).'
+                                  : 'Draft plan prepared for suggested business (saved profile unchanged).'
+                                : isTe
+                                  ? 'మీ అసలు ఎంపికే కొనసాగించబడుతోంది.'
+                                  : 'Continuing with your original choice.'}
+                            </span>
+                            {generatedSuggestedPlan && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => exportPlanToPdf(generatedSuggestedPlan.plan)}
+                                className="h-7 text-[11px] font-semibold gap-1 cursor-pointer"
+                              >
+                                <Download className="size-3" />
+                                <span>Export {generatedSuggestedPlan.option.name} PDF</span>
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Compact Options Grid */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                      {businessComparison.top_options.map((opt, idx) => {
+                        const riskBadgeClass =
+                          opt.risk_level === 'LOW'
+                            ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30'
+                            : opt.risk_level === 'MEDIUM'
+                              ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30'
+                              : 'bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-500/30';
+                        return (
+                          <div
+                            key={opt.domain}
+                            className={`rounded-xl border p-3 flex flex-col gap-2 text-[11px] ${
+                              idx === 0
+                                ? 'border-emerald-500/50 bg-emerald-500/5'
+                                : 'border-border/70 bg-muted/20'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-1.5">
+                              <div>
+                                <p className="font-bold text-foreground text-xs leading-tight">
+                                  #{idx + 1} {opt.name}
+                                </p>
+                                <p className="text-[10px] text-muted-foreground mt-0.5">
+                                  {opt.scale_label}
+                                </p>
+                              </div>
+                              <span
+                                className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-bold ${riskBadgeClass}`}
+                              >
+                                {opt.risk_level}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-border/40">
+                              <div>
+                                <span className="text-[9px] text-muted-foreground block">Startup</span>
+                                <span className="font-semibold text-foreground">
+                                  {formatPaiseInr(opt.startup_cost_paise)}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[9px] text-muted-foreground block">Loan Needed</span>
+                                <span className="font-semibold text-foreground">
+                                  {formatPaiseInr(opt.loan_needed_paise)}
+                                </span>
+                              </div>
+                              <div className="col-span-2">
+                                <span className="text-[9px] text-muted-foreground block">
+                                  Est. Monthly EMI ({opt.emi_label})
+                                </span>
+                                <span className="font-semibold text-foreground">
+                                  {formatPaiseInr(opt.monthly_emi_paise)}/mo
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-border/40 text-center">
+                              <div className="rounded bg-background/70 px-1 py-1">
+                                <span className="text-[9px] text-muted-foreground block">Yr 1</span>
+                                <span className="font-bold text-[10px] text-foreground">
+                                  {formatPaiseInr(opt.profit_after_emi_year1_paise)}
+                                </span>
+                              </div>
+                              <div className="rounded bg-background/70 px-1 py-1">
+                                <span className="text-[9px] text-muted-foreground block">Yr 3</span>
+                                <span className="font-bold text-[10px] text-foreground">
+                                  {formatPaiseInr(opt.profit_after_emi_year3_paise)}
+                                </span>
+                              </div>
+                              <div className="rounded bg-background/70 px-1 py-1">
+                                <span className="text-[9px] text-muted-foreground block">Yr 5</span>
+                                <span className="font-bold text-[10px] text-foreground">
+                                  {formatPaiseInr(opt.profit_after_emi_year5_paise)}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between text-[10px] pt-1 border-t border-border/40">
+                              <span className="text-muted-foreground">Break-even:</span>
+                              <span className="font-semibold text-foreground">
+                                {opt.break_even_months !== null
+                                  ? `~${opt.break_even_months} mo (est.)`
+                                  : 'Not reached (neg. net)'}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Data Source, Weak Data Note & Assumptions */}
+                    <div className="rounded-lg bg-muted/30 border border-border/50 p-2.5 text-[10px] text-muted-foreground space-y-1">
+                      <p>
+                        <strong className="text-foreground">Source:</strong> {businessComparison.data_source}
+                      </p>
+                      <p>{businessComparison.weak_data_note}</p>
+                      {businessComparison.top_options[0]?.assumptions && (
+                        <ul className="list-disc list-inside space-y-0.5 pt-0.5">
+                          {businessComparison.top_options[0].assumptions.slice(0, 3).map((a, i) => (
+                            <li key={i}>{a}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {messages.length === 0 && !loading && (
                   <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
                     <div className="size-12 rounded-2xl bg-primary/10 grid place-items-center text-primary mb-3">
@@ -1321,34 +1813,12 @@ export function BusinessAdvisorScreen() {
                               : 'bg-card text-foreground border-border/80'
                           }`}
                         >
-                          {/* Top metadata tags */}
+                          {/* Top metadata tags (raw provider/model moved inside See details) */}
                           {!msg.isError && (
                             <div className="flex flex-wrap items-center gap-2 mb-2 pb-2 border-b border-border/40">
                               <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
-                                RuralCred Business Advisor
+                                {isTe ? 'వ్యాపార సలహాదారు' : isHi ? 'व्यापार सलाहकार' : 'Business Advisor'}
                               </span>
-                              {turnData?.providerUsed && (() => {
-                                const isLiveAi =
-                                  turnData.providerUsed.startsWith('Live AI') ||
-                                  turnData.providerUsed.includes('Live Advisory');
-                                return (
-                                  <span
-                                    className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                                      isLiveAi
-                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                                        : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'
-                                    }`}
-                                    title={turnData.providerUsed}
-                                  >
-                                    <Cpu className="size-2.5" />
-                                    {isLiveAi
-                                      ? turnData.providerUsed.startsWith('Live AI')
-                                        ? turnData.providerUsed
-                                        : 'Live AI'
-                                      : 'Offline rules'}
-                                  </span>
-                                );
-                              })()}
                               <div className="ml-auto flex items-center gap-2">
                                 <button
                                   type="button"
@@ -1360,10 +1830,14 @@ export function BusinessAdvisorScreen() {
                                     playingMsgId === msg.id
                                       ? isTe
                                         ? 'ఆపండి'
-                                        : 'Stop voice'
+                                        : isHi
+                                          ? 'रोकें'
+                                          : 'Stop voice'
                                       : isTe
                                         ? 'వినండి'
-                                        : 'Play summary'
+                                        : isHi
+                                          ? 'सुनें'
+                                          : 'Play summary'
                                   }
                                   className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
                                     playingMsgId === msg.id
@@ -1382,10 +1856,14 @@ export function BusinessAdvisorScreen() {
                                     {playingMsgId === msg.id
                                       ? isTe
                                         ? 'ఆపు'
-                                        : 'Stop'
+                                        : isHi
+                                          ? 'रोकें'
+                                          : 'Stop'
                                       : isTe
                                         ? 'వినండి'
-                                        : 'Play'}
+                                        : isHi
+                                          ? 'सुनें'
+                                          : 'Play'}
                                   </span>
                                 </button>
                                 <span className="text-[10px] text-muted-foreground">
@@ -1396,9 +1874,18 @@ export function BusinessAdvisorScreen() {
                           )}
 
                           {/* Main Message Text */}
-                          <p className="font-normal text-foreground whitespace-pre-line leading-relaxed">
-                            {msg.content}
-                          </p>
+                          {msg.isError ? (
+                            <p className="font-normal text-destructive whitespace-pre-line leading-relaxed">
+                              {msg.content}
+                            </p>
+                          ) : (
+                            <SimpleAdvisorReply
+                              text={msg.content}
+                              providerLabel={turnData?.providerUsed}
+                              isOffline={isOfflineProvider(turnData?.providerUsed)}
+                              language={language}
+                            />
+                          )}
 
                           {/* Error state with retry action */}
                           {msg.isError && (
@@ -1503,7 +1990,7 @@ export function BusinessAdvisorScreen() {
                           <div className="flex flex-wrap items-center gap-1.5 px-1">
                             <span className="text-[10px] text-muted-foreground flex items-center gap-1">
                               <Database className="size-2.5 text-primary" />
-                              RAG:
+                              {isTe ? 'స్థానిక డేటా:' : isHi ? 'स्थानीय डेटा:' : 'Local Data:'}
                             </span>
                             {turnData.sourcesUsed.slice(0, 2).map((src, i) => (
                               <span
@@ -1534,8 +2021,10 @@ export function BusinessAdvisorScreen() {
                       </div>
                       <span className="text-xs text-primary font-medium">
                         {isTe
-                          ? `${selectedLocation} మండి డేటాను మరియు RAG నాలెడ్జ్ బేస్‌ను శోధిస్తున్నాము...`
-                          : `Querying ChromaDB records & generating hyper-local context for ${selectedLocation}...`}
+                          ? `${selectedLocation} మండి మరియు స్థానిక డేటాను పరిశీలిస్తున్నాము...`
+                          : isHi
+                            ? `${selectedLocation} के स्थानीय रिकॉर्ड और बाज़ार जानकारी देख रहे हैं...`
+                            : `Checking local records & market context for ${selectedLocation}...`}
                       </span>
                     </div>
                   </div>
@@ -1610,13 +2099,13 @@ export function BusinessAdvisorScreen() {
                       ? 'వాయిస్ ఇన్‌పుట్ (EN / తె / हिं)'
                       : 'Voice input (EN / తె / हिं)'
                   }
-                  className={`grid size-10 place-items-center rounded-xl border transition-all cursor-pointer shrink-0 ${
+                  className={`grid min-w-11 min-h-11 size-11 place-items-center rounded-xl border-2 transition-all cursor-pointer shrink-0 shadow-xs ${
                     isListening
-                      ? 'bg-rose-500 text-white border-rose-600 animate-pulse ring-4 ring-rose-500/20'
-                      : 'bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted border-border/80'
+                      ? 'bg-rose-500 text-white border-rose-600 animate-pulse ring-4 ring-rose-500/25'
+                      : 'bg-primary/15 text-primary hover:bg-primary hover:text-primary-foreground border-primary/40'
                   }`}
                 >
-                  {isListening ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+                  {isListening ? <MicOff className="size-5" /> : <Mic className="size-5" />}
                 </button>
 
                 <div
@@ -1706,7 +2195,7 @@ export function BusinessAdvisorScreen() {
                 </div>
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                   <span className="size-1.5 rounded-full bg-emerald-500 animate-ping" />
-                  Live RAG Telemetry
+                  {isTe ? 'స్థానిక డేటా' : isHi ? 'स्थानीय डेटा' : 'Live Local Data'}
                 </span>
               </div>
 

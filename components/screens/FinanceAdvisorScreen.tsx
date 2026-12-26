@@ -15,6 +15,7 @@ import {
 } from '@/lib/firebase/conversations';
 import { ConversationHistoryModal } from '@/components/ai/ConversationHistoryModal';
 import { ApiLimitBar } from '@/components/triveda/ApiLimitBar';
+import { SimpleAdvisorReply, isOfflineProvider } from '@/components/triveda/SimpleAdvisorReply';
 import {
   FinanceAdviceResponse,
   TailoredSchemeRecommendation,
@@ -1079,64 +1080,71 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
                   >
                     {msg.role === 'assistant' && !msg.isError && (() => {
                       const p = msg.providerUsed || adviceData?.providerUsed || 'Offline rules';
-                      const isLiveAi = p.startsWith('Live AI') || p.includes('Live Advisory');
                       return (
-                        <div className="flex items-center gap-2 mb-1.5 pb-1.5 border-b border-border/40">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
-                            RuralCred Finance Advisor
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                              isLiveAi
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                                : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'
-                            }`}
-                            title={p}
-                          >
-                            {isLiveAi ? (p.startsWith('Live AI') ? p : 'Live AI') : 'Offline rules'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              playingMsgId === msg.id ? stopTts() : void playMessageSummary(msg)
-                            }
-                            disabled={loadingTtsMsgId === msg.id}
-                            title={
-                              playingMsgId === msg.id
-                                ? isTe
-                                  ? 'ఆపండి'
-                                  : 'Stop voice'
-                                : isTe
-                                  ? 'వినండి'
-                                  : 'Play summary'
-                            }
-                            className={`ml-auto inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
-                              playingMsgId === msg.id
-                                ? 'bg-destructive/10 text-destructive border-destructive/30 hover:bg-destructive/20'
-                                : 'bg-primary/10 text-primary border-primary/25 hover:bg-primary/20'
-                            }`}
-                          >
-                            {loadingTtsMsgId === msg.id ? (
-                              <Loader2 className="size-2.5 animate-spin" />
-                            ) : playingMsgId === msg.id ? (
-                              <Square className="size-2.5 fill-current" />
-                            ) : (
-                              <Volume2 className="size-2.5" />
-                            )}
-                            <span>
-                              {playingMsgId === msg.id
-                                ? isTe
-                                  ? 'ఆపు'
-                                  : 'Stop'
-                                : isTe
-                                  ? 'వినండి'
-                                  : 'Play'}
+                        <>
+                          <div className="flex items-center gap-2 mb-1.5 pb-1.5 border-b border-border/40">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                              {isTe ? 'ఆర్థిక సలహాదారు' : isHi ? 'वित्तीय सलाहकार' : 'Ask Advisor'}
                             </span>
-                          </button>
-                        </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                playingMsgId === msg.id ? stopTts() : void playMessageSummary(msg)
+                              }
+                              disabled={loadingTtsMsgId === msg.id}
+                              title={
+                                playingMsgId === msg.id
+                                  ? isTe
+                                    ? 'ఆపండి'
+                                    : isHi
+                                      ? 'रोकें'
+                                      : 'Stop voice'
+                                  : isTe
+                                    ? 'వినండి'
+                                    : isHi
+                                      ? 'सुनें'
+                                      : 'Play summary'
+                              }
+                              className={`ml-auto inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                                playingMsgId === msg.id
+                                  ? 'bg-destructive/10 text-destructive border-destructive/30 hover:bg-destructive/20'
+                                  : 'bg-primary/10 text-primary border-primary/25 hover:bg-primary/20'
+                              }`}
+                            >
+                              {loadingTtsMsgId === msg.id ? (
+                                <Loader2 className="size-2.5 animate-spin" />
+                              ) : playingMsgId === msg.id ? (
+                                <Square className="size-2.5 fill-current" />
+                              ) : (
+                                <Volume2 className="size-2.5" />
+                              )}
+                              <span>
+                                {playingMsgId === msg.id
+                                  ? isTe
+                                    ? 'ఆపు'
+                                    : isHi
+                                      ? 'रोकें'
+                                      : 'Stop'
+                                  : isTe
+                                    ? 'వినండి'
+                                    : isHi
+                                      ? 'सुनें'
+                                      : 'Play'}
+                              </span>
+                            </button>
+                          </div>
+                          <SimpleAdvisorReply
+                            text={msg.content}
+                            providerLabel={p}
+                            isOffline={isOfflineProvider(p)}
+                            language={language}
+                          />
+                        </>
                       );
                     })()}
-                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                    {(msg.role === 'user' || msg.isError) && (
+                      <p className="whitespace-pre-wrap">{msg.content}</p>
+                    )}
                     <p
                       className={`text-[10px] mt-1.5 text-right ${
                         msg.role === 'user' ? 'text-primary-foreground/70' : 'text-muted-foreground'
@@ -1225,11 +1233,13 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
                     ? 'వాయిస్ ద్వారా అడగండి (EN / తె / हिं)'
                     : 'Speak your question (EN / తె / हिं)'
                 }
-                className={`cursor-pointer shrink-0 transition-all ${
-                  isListening ? 'bg-destructive text-destructive-foreground animate-pulse ring-2 ring-destructive/40' : ''
+                className={`min-w-11 min-h-11 size-11 rounded-xl border-2 cursor-pointer shrink-0 transition-all shadow-xs ${
+                  isListening
+                    ? 'bg-destructive text-destructive-foreground border-destructive animate-pulse ring-4 ring-destructive/25'
+                    : 'bg-primary/15 text-primary border-primary/40 hover:bg-primary hover:text-primary-foreground'
                 }`}
               >
-                {isListening ? <MicOff className="size-4" /> : <Mic className="size-4 text-primary" />}
+                {isListening ? <MicOff className="size-5" /> : <Mic className="size-5" />}
               </Button>
 
               <div
@@ -1307,7 +1317,7 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
             <div className="flex items-center justify-between pb-3 border-b">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
-                  {isTe ? 'నిజమైన ఆర్థిక డేటా' : 'Live Contextual Telemetry'}
+                  {isTe ? 'ప్రత్యక్ష ఆర్థిక ఆరోగ్యం' : isHi ? 'लाइव वित्तीय स्वास्थ्य' : 'Live Financial Health'}
                 </span>
                 <h3 className="font-bold font-sora text-sm text-foreground">
                   {isTe ? 'మీ ఆర్థిక పరిస్థితి' : 'YOUR FINANCIAL POSITION'}
