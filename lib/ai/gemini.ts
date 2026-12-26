@@ -13,6 +13,7 @@ export interface GeminiCallParams {
   userPrompt: string;
   responseMimeType?: 'application/json' | 'text/plain';
   temperature?: number;
+  timeoutMs?: number;
   audioInline?: {
     mimeType: string;
     dataBase64: string;
@@ -46,9 +47,18 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
   const nvidiaKey = process.env.NVIDIA_API_KEY?.trim();
 
   // 1. Try Google Gemini REST v1beta Provider (Primary)
+  const timeoutMs = params.timeoutMs ?? 25000;
+
   if (geminiKey) {
     const candidateModels = Array.from(
-      new Set([process.env.GEMINI_MODEL || 'gemini-3.8-flash', 'gemini-3.8-flash', 'gemini-2.5-flash'].filter(Boolean))
+      new Set(
+        [
+          process.env.GEMINI_MODEL?.trim(),
+          'gemini-3.5-flash-lite',
+          'gemini-3.8-flash',
+          'gemini-2.5-flash',
+        ].filter((m): m is string => Boolean(m))
+      )
     );
 
     for (const model of candidateModels) {
@@ -64,11 +74,22 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
           generationConfig.responseMimeType = 'application/json';
         }
 
+        const userParts: Record<string, any>[] = [];
+        if (params.audioInline?.dataBase64 && params.audioInline?.mimeType) {
+          userParts.push({
+            inlineData: {
+              mimeType: params.audioInline.mimeType,
+              data: params.audioInline.dataBase64,
+            },
+          });
+        }
+        userParts.push({ text: params.userPrompt });
+
         const body: Record<string, any> = {
           contents: [
             {
               role: 'user',
-              parts: [{ text: params.userPrompt }],
+              parts: userParts,
             },
           ],
           generationConfig,
@@ -87,7 +108,7 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
             'x-goog-api-key': geminiKey,
           },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(25000),
+          signal: AbortSignal.timeout(timeoutMs),
         });
 
         const latencyMs = Date.now() - startTime;
@@ -96,7 +117,7 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
           const errorText = await res.text().catch(() => '');
           console.warn(`[AI Advisory] Gemini request failed (HTTP ${res.status}) - ${errorText.slice(0, 100)}`);
           llmMonitor.recordRequestFailure('primary', model, `HTTP_${res.status}`, errorText, res.status);
-          if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 429 || res.status === 503) {
+          if (res.status === 401 || res.status === 403) {
             break;
           }
           continue;
@@ -173,6 +194,7 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
           messages,
           temperature: params.temperature ?? 0.2,
           max_tokens: 2048,
+          chat_template_kwargs: { enable_thinking: false },
         };
 
         if (params.responseMimeType === 'application/json') {
@@ -187,7 +209,7 @@ export async function callGeminiApi(params: GeminiCallParams): Promise<GeminiCal
             'Accept': 'application/json',
           },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(25000),
+          signal: AbortSignal.timeout(timeoutMs),
         });
 
         const latencyMs = Date.now() - startTime;

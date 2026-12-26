@@ -1,18 +1,29 @@
 /**
  * RuralCred Advisor — Multilingual OCR & Handwritten Ledger Parser.
  * Supports English (eng), Telugu (tel), Hindi (hin), and combined language packs.
- * 
+ *
  * Capabilities:
  * 1. Tesseract.js client-side OCR with progress tracking and language pack selection.
- * 2. Smart amount extraction prioritizing keywords (Total, మొత్తం, कुल) over raw Math.max.
- * 3. Date, vendor/shop name, and line-item extraction.
- * 4. Multi-entry batch extraction for photos of handwritten ledger pages (PRD Section 6).
- * 5. Gemini AI fallback pipeline when text is complex, handwritten, or ambiguous.
+ * 2. Gemini Vision AI extraction FIRST whenever an image is provided.
+ * 3. Telugu/Devanagari digit normalization and Indian comma stripping.
+ * 4. Honest local fallback reusing shared voice transaction classification rules
+ *    (never guesses defaults like expense / Feed / Supplies or garbage vendor names).
+ * 5. Multi-entry batch extraction for photos of handwritten ledger pages.
  */
 
 export type OcrLanguage = 'eng' | 'tel' | 'hin' | 'eng+tel' | 'eng+hin' | 'eng+tel+hin';
 
 import { getClientAuthHeaders } from '@/lib/api/auth-headers';
+import {
+  TransactionType,
+  CashDirection,
+  TRANSACTION_TYPE_MAP,
+  isKnownTxType,
+  sanitizeTxType,
+  sanitizeCashDirection,
+  getLegacyTypeForTxType,
+} from '@/lib/voice/transaction-types';
+import { parseSpokenTransaction } from '@/lib/voice/speech';
 
 export interface ParsedLineItem {
   description: string;
@@ -24,11 +35,15 @@ export interface ParsedSlipResult {
   date: string;
   totalAmount?: number;
   type: 'income' | 'expense';
+  txType: TransactionType;
+  cashDirection: CashDirection;
   category: string;
   note: string;
   lineItems: ParsedLineItem[];
   confidence: number;
   rawText: string;
+  needsClarification?: boolean;
+  unreadableFields?: string[];
 }
 
 export interface ParsedLedgerRow {
@@ -37,7 +52,13 @@ export interface ParsedLedgerRow {
   note: string;
   amount: number;
   type: 'income' | 'expense';
+  txType: TransactionType;
+  cashDirection: CashDirection;
   category: string;
+  party?: string;
+  confidence?: number;
+  needsClarification?: boolean;
+  unreadableFields?: string[];
 }
 
 export interface ParsedOcrPayload {
@@ -45,6 +66,28 @@ export interface ParsedOcrPayload {
   singleSlip: ParsedSlipResult;
   ledgerRows: ParsedLedgerRow[];
   source: 'local_parser' | 'gemini_ai';
+  needsClarification?: boolean;
+  unreadableFields?: string[];
+}
+
+/**
+ * Converts Telugu (౦-९) and Devanagari (०-९) digits to ASCII 0-9,
+ * and collapses Indian/Western grouped commas inside numbers
+ * (e.g. "13,50,000" -> "1350000").
+ */
+export function normalizeIndicDigits(text: string): string {
+  if (!text) return '';
+  const ascii = text.replace(/[\u0C66-\u0C6F\u0966-\u096F]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    if (code >= 0x0c66 && code <= 0x0c6f) return String(code - 0x0c66);
+    if (code >= 0x0966 && code <= 0x096f) return String(code - 0x0966);
+    return ch;
+  });
+  let out = ascii;
+  while (/(\d),(\d)/.test(out)) {
+    out = out.replace(/(\d),(\d)/g, '$1$2');
+  }
+  return out;
 }
 
 /**
@@ -75,9 +118,16 @@ export async function performTesseractOcr(
  * Normalizes date string into YYYY-MM-DD.
  */
 function normalizeDate(rawDateStr: string): string {
+  const normalized = normalizeIndicDigits(rawDateStr || '');
   try {
-    // Check for DD/MM/YYYY or DD-MM-YYYY
-    const dmyMatch = rawDateStr.match(/(\d{1,2})[-/\.](\d{1,2})[-/\.](\d{2,4})/);
+    // Already ISO YYYY-MM-DD
+    const isoMatch = normalized.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+    if (isoMatch) {
+      return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    }
+
+    // DD/MM/YYYY or DD-MM-YYYY
+    const dmyMatch = normalized.match(/(\d{1,2})[-/\.](\d{1,2})[-/\.](\d{2,4})/);
     if (dmyMatch) {
       let day = parseInt(dmyMatch[1], 10);
       let month = parseInt(dmyMatch[2], 10);
@@ -85,24 +135,24 @@ function normalizeDate(rawDateStr: string): string {
 
       if (year < 100) year += 2000;
       if (month > 12 && day <= 12) {
-        // Swap if month/day reversed
         const tmp = month;
         month = day;
         day = tmp;
       }
 
-      const mm = month.toString().padStart(2, '0');
-      const dd = day.toString().padStart(2, '0');
-      return `${year}-${mm}-${dd}`;
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        const mm = month.toString().padStart(2, '0');
+        const dd = day.toString().padStart(2, '0');
+        return `${year}-${mm}-${dd}`;
+      }
     }
-  } catch (e) {}
+  } catch {}
 
-  // Default to today
   return new Date().toISOString().split('T')[0];
 }
 
 /**
- * Filter out numbers that represent phone numbers, PIN codes, or GSTIN digits.
+ * Filter out numbers that represent phone numbers, PIN codes, GSTIN digits, or years.
  */
 function isLikelyNonAmountNumber(num: number, rawStr: string): boolean {
   const str = Math.round(num).toString();
@@ -110,36 +160,120 @@ function isLikelyNonAmountNumber(num: number, rawStr: string): boolean {
   if (str.length === 10 && /^[6-9]/.test(str)) return true;
   // 6 digit PIN code starting with 5 (Telangana/Andhra: 500xxx, etc.)
   if (str.length === 6 && /^5\d{5}$/.test(str)) return true;
-  // Standalone Year (e.g. 2024, 2025, 2026)
+  // Standalone Year (e.g. 2020-2030)
   if (num >= 2020 && num <= 2030 && !rawStr.includes('.')) return true;
-  // Negative or excessive values
-  if (num <= 0 || num > 5000000) return true;
+  // Negative, zero, or excessive values
+  if (!Number.isFinite(num) || num <= 0 || num > 100000000) return true;
   return false;
 }
 
+const VENDOR_LABEL_REGEX =
+  /^(?:from|to|party|customer|supplier|vendor|shop|store|billed\s*to|received\s*from|paid\s*to|m\/s\.?)\s*[:\-]\s*(.+)$/i;
+
+const VENDOR_KEYWORD_REGEX =
+  /\b(?:m\/s\.?|shop|dairy|store|stores|traders|trader|poultry|enterprises|enterprise|mart|agencies|agency|agro|feeds|cooperative|co-?op|society|mandi|fertilizers|seeds|medical|pharma|kirana|mill|farms|farm|depot|company|pvt\.?|ltd\.?)\b|డైరీ|స్టోర్స్|ట్రేడర్స్|సొసైటీ|ఎంటర్‌ప్రైజెస్|डेयरी|स्टोर|ट्रेडर्स|समिति|एंटरप्राइजेज/i;
+
 /**
- * Smart keyword-based parser for receipts and slips.
+ * Extracts a plausible vendor/party name ONLY if the text contains an explicit
+ * label (From:, To:, M/s) or a recognized business keyword.
+ * Never returns noisy OCR garbage like "N Sa SN".
+ */
+function extractPlausibleVendor(lines: string[]): string {
+  for (const rawLine of lines.slice(0, 6)) {
+    const line = rawLine.trim();
+    if (!line || line.length < 3 || line.length > 80) continue;
+
+    // 1. Explicit label match
+    const labelMatch = line.match(VENDOR_LABEL_REGEX);
+    if (labelMatch && labelMatch[1]) {
+      const candidate = labelMatch[1]
+        .replace(/[^\w\s\u0C00-\u0C7F\u0900-\u097F&.,'-]/g, '')
+        .trim();
+      if (candidate.length >= 3 && candidate.replace(/[\d\s\W]/g, '').length >= 3) {
+        return candidate;
+      }
+    }
+
+    // 2. Business keyword match (reject lines that look like single-word transaction notes)
+    if (VENDOR_KEYWORD_REGEX.test(line)) {
+      const cleaned = line
+        .replace(/[₹$€£]/g, '')
+        .replace(/\b(?:rs\.?|inr)\s*\d+(?:\.\d+)?/gi, '')
+        .replace(/\b\d+(?:\.\d+)?\s*(?:\/-|rs\.?|inr)?\b/gi, '')
+        .replace(/^[\s–—\-:|]+|[\s–—\-:|]+$/g, '')
+        .replace(/[^\w\s\u0C00-\u0C7F\u0900-\u097F&.,'-]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      // Skip if what remains is just a generic noun like "Dairy" or "MILK Sold"
+      const alphaCount = cleaned.replace(/[\d\s\W]/g, '').length;
+      const words = cleaned.split(/\s+/).filter(Boolean);
+      if (alphaCount >= 4 && words.length >= 2) {
+        return cleaned;
+      }
+    }
+  }
+  return '';
+}
+
+/**
+ * Cleans OCR note text (strips stray leading/trailing dashes, currency symbols,
+ * and resolved amount while preserving human-readable descriptions like "MILK Sold").
+ */
+function cleanOcrNote(text: string, resolvedAmount?: number): string {
+  if (!text || !text.trim()) return '';
+  let cleaned = normalizeIndicDigits(text).trim();
+
+  // Replace common dashes/separators with spaces
+  cleaned = cleaned.replace(/[–—|]+/g, ' ');
+  // Remove currency symbols & words
+  cleaned = cleaned.replace(/[₹$€£]/g, ' ');
+  cleaned = cleaned.replace(/\b(?:rs\.?|inr|rupees?)\b/gi, ' ');
+  cleaned = cleaned.replace(/\/-/g, ' ');
+
+  if (resolvedAmount !== undefined && Number.isFinite(resolvedAmount) && resolvedAmount > 0) {
+    const amtStr = String(resolvedAmount);
+    const esc = amtStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    cleaned = cleaned.replace(new RegExp(`(^|\\s)${esc}(\\.0+)?($|\\s)`, 'g'), ' ');
+  }
+
+  cleaned = cleaned
+    .replace(/^[\s\-:,.;]+|[\s\-:,.;]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return cleaned;
+}
+
+function collectUnreadableFields(
+  amount: number | undefined,
+  txType: TransactionType,
+  cashDirection: CashDirection
+): string[] {
+  const missing: string[] = [];
+  if (!amount || amount <= 0) missing.push('amount');
+  if (!isKnownTxType(txType)) missing.push('txType');
+  if (cashDirection === 'unknown') missing.push('cashDirection');
+  return missing;
+}
+
+/**
+ * Smart keyword & voice-rule parser for receipts and slips.
+ * Never guesses defaults (no hardcoded 'expense' / 'Feed / Supplies' / garbage vendor).
  */
 export function extractSmartSlipData(rawText: string): ParsedSlipResult {
-  const lines = rawText
+  const normalizedText = normalizeIndicDigits(rawText || '');
+  const lines = normalizedText
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
 
-  // 1. Extract Vendor / Shop Name (first non-empty line with letters)
-  let vendor = 'Local Rural Enterprise';
-  for (let i = 0; i < Math.min(4, lines.length); i++) {
-    const line = lines[i];
-    // Ignore lines that are only dates, numbers, or symbols
-    if (line.replace(/[\d\s\W]/g, '').length >= 3) {
-      vendor = line.replace(/[^\w\s\u0C00-\u0C7F\u0900-\u097F&.,'-]/g, '').trim();
-      break;
-    }
-  }
+  // 1. Plausible Vendor / Party Name (blank if not plausibly a shop/party)
+  const vendor = extractPlausibleVendor(lines);
 
-  // 2. Extract Date
+  // 2. Date extraction
   let date = new Date().toISOString().split('T')[0];
-  const dateRegex = /\b(\d{1,2}[-/\.]\d{1,2}[-/\.]\d{2,4})\b/;
+  const dateRegex = /\b(\d{1,2}[-/\.]\d{1,2}[-/\.]\d{2,4}|\d{4}-\d{2}-\d{2})\b/;
   for (const line of lines) {
     const dMatch = line.match(dateRegex);
     if (dMatch && dMatch[1]) {
@@ -148,8 +282,7 @@ export function extractSmartSlipData(rawText: string): ParsedSlipResult {
     }
   }
 
-  // 3. Extract Total Amount
-  // Keywords indicating a final total:
+  // 3. Amount extraction (supports ₹, Rs, INR, Indic digits, Indian commas)
   const totalKeywords = [
     // English
     'grand total', 'net total', 'net amount', 'total amount', 'total due',
@@ -158,307 +291,468 @@ export function extractSmartSlipData(rawText: string): ParsedSlipResult {
     // Telugu
     'మొత్తం', 'మొత్తము', 'చెల్లించవలసిన మొత్తం', 'నికర మొత్తం', 'బిల్లు మొత్తం', 'ఖర్చు', 'చెల్లింపు',
     // Hindi
-    'कुल योग', 'कुल राशि', 'देय राशि', 'शुद्ध राशि', 'कुल', 'योग', 'राशि', 'भुगतान'
+    'कुल योग', 'कुल राशि', 'देय राशि', 'शुद्ध राशि', 'कुल', 'योग', 'राशि', 'भुगतान',
   ];
 
   let totalAmount: number | undefined;
-  let highestConfidence = 0;
+  let amountConfidence = 0;
 
-  // First Pass: Find line containing a Total keyword and extract the number on that line or next line
+  // Pass 1: Total keyword line (or next line)
   for (let i = 0; i < lines.length; i++) {
     const lineLower = lines[i].toLowerCase();
     for (const kw of totalKeywords) {
       if (lineLower.includes(kw)) {
-        // Look for number in current line
-        const numMatches = lines[i].match(/\d+(?:[,\.]\d+)?/g);
+        const numMatches = lines[i].match(/\d+(?:\.\d+)?/g);
         if (numMatches) {
           for (const m of numMatches) {
-            const val = parseFloat(m.replace(/,/g, ''));
+            const val = parseFloat(m);
             if (!isNaN(val) && !isLikelyNonAmountNumber(val, m)) {
               totalAmount = val;
-              highestConfidence = 0.85;
+              amountConfidence = 0.85;
               break;
             }
           }
         }
-
-        // If not found in current line, check next line
         if (!totalAmount && i + 1 < lines.length) {
-          const nextMatches = lines[i + 1].match(/\d+(?:[,\.]\d+)?/g);
+          const nextMatches = lines[i + 1].match(/\d+(?:\.\d+)?/g);
           if (nextMatches && nextMatches.length > 0) {
-            const val = parseFloat(nextMatches[0].replace(/,/g, ''));
+            const val = parseFloat(nextMatches[0]);
             if (!isNaN(val) && !isLikelyNonAmountNumber(val, nextMatches[0])) {
               totalAmount = val;
-              highestConfidence = 0.75;
+              amountConfidence = 0.75;
               break;
             }
           }
         }
-
         if (totalAmount) break;
       }
     }
     if (totalAmount) break;
   }
 
-  // Second Pass Fallback: If no keyword match, collect valid numbers and pick the most reasonable amount
+  // Pass 2: Explicit currency prefix/suffix (₹1000, Rs. 1000, INR 1000, 1000/-, రూ 1000, रु 1000)
+  if (!totalAmount) {
+    const currencyMatch = normalizedText.match(
+      /(?:₹|rs\.?|inr|రూ\.?|रु\.?)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:\/-|rs\.?|inr|rupees?)/i
+    );
+    const numStr = currencyMatch?.[1] || currencyMatch?.[2];
+    if (numStr) {
+      const val = parseFloat(numStr);
+      if (!isNaN(val) && !isLikelyNonAmountNumber(val, numStr)) {
+        totalAmount = val;
+        amountConfidence = 0.8;
+      }
+    }
+  }
+
+  // Pass 3: Reuse parseSpokenTransaction for amount & classification
+  const voiceParsed = parseSpokenTransaction(normalizedText);
+  if (!totalAmount && voiceParsed.amount && !isLikelyNonAmountNumber(voiceParsed.amount, String(voiceParsed.amount))) {
+    totalAmount = voiceParsed.amount;
+    amountConfidence = voiceParsed.isAmbiguous ? 0.5 : 0.7;
+  }
+
+  // Pass 4: Loose fallback candidate (only if single/reasonable number exists)
   if (!totalAmount) {
     const validCandidates: number[] = [];
     for (const line of lines) {
-      const matches = line.match(/\d+(?:[,\.]\d+)?/g);
+      const matches = line.match(/\d+(?:\.\d+)?/g);
       if (matches) {
         for (const m of matches) {
-          const val = parseFloat(m.replace(/,/g, ''));
-          if (!isNaN(val) && !isLikelyNonAmountNumber(val, m) && val >= 10 && val < 500000) {
+          const val = parseFloat(m);
+          if (!isNaN(val) && !isLikelyNonAmountNumber(val, m) && val >= 10 && val < 5000000) {
             validCandidates.push(val);
           }
         }
       }
     }
     if (validCandidates.length > 0) {
-      // Pick the max reasonable candidate (excluding anomalies)
       totalAmount = Math.max(...validCandidates);
-      highestConfidence = 0.55;
+      amountConfidence = 0.5;
     }
   }
 
   // 4. Line Items Extraction
   const lineItems: ParsedLineItem[] = [];
   for (const line of lines) {
-    const match = line.match(/^([a-zA-Z\u0C00-\u0C7F\u0900-\u097F\s]{3,})\s+(?:.*?\s+)?(\d+(?:[,\.]\d+)?)$/);
+    const match = line.match(
+      /^([a-zA-Z\u0C00-\u0C7F\u0900-\u097F\s]{3,})\s+(?:.*?\s+)?(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d+)?)$/i
+    );
     if (match && match[1] && match[2]) {
       const desc = match[1].trim();
-      const itemAmt = parseFloat(match[2].replace(/,/g, ''));
-      if (!isLikelyNonAmountNumber(itemAmt, match[2]) && itemAmt > 0 && itemAmt < (totalAmount || 100000)) {
+      const itemAmt = parseFloat(match[2]);
+      if (!isLikelyNonAmountNumber(itemAmt, match[2]) && itemAmt > 0 && itemAmt < (totalAmount || 1000000)) {
         lineItems.push({ description: desc, amount: itemAmt });
       }
     }
   }
 
-  // 5. Determine Transaction Type & Category
-  const lowerText = rawText.toLowerCase();
-  let type: 'income' | 'expense' = 'expense';
-  let category = 'Feed / Supplies';
+  // 5. Reuse shared voice transaction classification (NEVER default to expense / Feed / Supplies!)
+  const txType: TransactionType = voiceParsed.txType;
+  const cashDirection: CashDirection = voiceParsed.cashDirection;
+  const legacyType = getLegacyTypeForTxType(txType, cashDirection, 'expense');
+  const category = isKnownTxType(txType)
+    ? voiceParsed.category || TRANSACTION_TYPE_MAP[txType].defaultCategory
+    : '';
 
-  if (
-    lowerText.includes('sale') ||
-    lowerText.includes('sold') ||
-    lowerText.includes('payout') ||
-    lowerText.includes('collection') ||
-    lowerText.includes('అమ్మకం') ||
-    lowerText.includes('బిక్రీ') ||
-    lowerText.includes('बिक्री')
-  ) {
-    type = 'income';
-    category = 'Sales';
-  } else if (lowerText.includes('feed') || lowerText.includes('దాణా') || lowerText.includes('चारा')) {
-    category = 'Feed / Supplies';
-  } else if (lowerText.includes('fertilizer') || lowerText.includes('seeds') || lowerText.includes('ఎరువులు') || lowerText.includes('खाद')) {
-    category = 'Raw Material';
-  } else if (lowerText.includes('veterinary') || lowerText.includes('medical') || lowerText.includes('వైద్యం') || lowerText.includes('दवा')) {
-    category = 'Veterinary';
-  } else if (lowerText.includes('diesel') || lowerText.includes('petrol') || lowerText.includes('transport') || lowerText.includes('రవాణా')) {
-    category = 'Transport';
-  } else if (lowerText.includes('wages') || lowerText.includes('salary') || lowerText.includes('కూలీ') || lowerText.includes('मजदूरी')) {
-    category = 'Wages';
+  // 6. Clean note preserving readable description (e.g. "MILK Sold")
+  const directCleanNote =
+    lines.length <= 2
+      ? cleanOcrNote(normalizedText, totalAmount)
+      : cleanOcrNote(voiceParsed.note || '', totalAmount);
+  const note = directCleanNote || cleanOcrNote(voiceParsed.note || '', totalAmount) || vendor || '';
+
+  // 7. Honest confidence & unreadable fields
+  const unreadableFields = collectUnreadableFields(totalAmount, txType, cashDirection);
+  const needsClarification = unreadableFields.length > 0 || Boolean(voiceParsed.needsClarification);
+
+  let confidence = amountConfidence;
+  if (needsClarification) {
+    confidence = Math.min(confidence || 0.3, 0.45);
+  } else if (amountConfidence > 0 && isKnownTxType(txType)) {
+    confidence = Math.max(amountConfidence, 0.75);
   }
 
   return {
     vendor,
     date,
     totalAmount,
-    type,
+    type: legacyType,
+    txType,
+    cashDirection,
     category,
-    note: `${vendor} (${category})`,
+    note,
     lineItems,
-    confidence: highestConfidence,
+    confidence,
     rawText,
+    needsClarification,
+    unreadableFields,
   };
 }
 
 /**
- * Multi-Entry Batch Extraction for Handwritten Paper Ledger Pages (PRD Section 6).
- * Splits recognized text into rows based on line breaks and repeated date/amount patterns.
+ * Multi-Entry Batch Extraction for Handwritten Paper Ledger Pages.
+ * Reuses shared voice classification rules and never guesses missing txType/direction.
  */
 export function extractLedgerRows(rawText: string): ParsedLedgerRow[] {
-  const lines = rawText
+  const normalizedText = normalizeIndicDigits(rawText || '');
+  const lines = normalizedText
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
 
   const rows: ParsedLedgerRow[] = [];
-  const dateRegex = /\b(\d{1,2}[-/\.]\d{1,2}(?:[-/\.]\d{2,4})?)\b/;
+  const dateRegex = /\b(\d{1,2}[-/\.]\d{1,2}(?:[-/\.]\d{2,4})?|\d{4}-\d{2}-\d{2})\b/;
 
   let lastKnownDate = new Date().toISOString().split('T')[0];
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
-    // Find date in row if present
     const dateMatch = line.match(dateRegex);
     if (dateMatch && dateMatch[1]) {
       lastKnownDate = normalizeDate(dateMatch[1]);
     }
 
-    // Look for monetary number in line
-    const numbers = line.match(/\d+(?:[,\.]\d+)?/g);
-    if (numbers && numbers.length > 0) {
-      // Find the best candidate amount in this row
-      const validRowNumbers = numbers
-        .map((n) => parseFloat(n.replace(/,/g, '')))
-        .filter((n) => !isNaN(n) && !isLikelyNonAmountNumber(n, n.toString()) && n >= 20 && n <= 500000);
+    const lineWithoutDate = line.replace(dateRegex, ' ');
+    const numbers = lineWithoutDate.match(/\d+(?:\.\d+)?/g);
+    if (!numbers || numbers.length === 0) continue;
 
-      if (validRowNumbers.length > 0) {
-        const rowAmount = validRowNumbers[validRowNumbers.length - 1];
-        // Clean note text (remove the numbers and date)
-        let noteText = line
-          .replace(dateRegex, '')
-          .replace(/\d+(?:[,\.]\d+)?/g, '')
-          .replace(/[^\w\s\u0C00-\u0C7F\u0900-\u097F]/g, '')
-          .trim();
+    const validRowNumbers = numbers
+      .map((n) => parseFloat(n))
+      .filter((n) => !isNaN(n) && !isLikelyNonAmountNumber(n, String(n)) && n >= 10 && n <= 5000000);
 
-        if (noteText.length < 3) {
-          noteText = `Ledger entry row ${rows.length + 1}`;
-        }
+    if (validRowNumbers.length === 0) continue;
 
-        const lowerRow = line.toLowerCase();
-        let rowType: 'income' | 'expense' = 'expense';
-        let rowCategory = 'Feed / Supplies';
+    const rowAmount = validRowNumbers[validRowNumbers.length - 1];
+    const parsed = parseSpokenTransaction(lineWithoutDate);
 
-        const isCreditSale =
-          lowerRow.includes('credit sale') ||
-          lowerRow.includes('on credit') ||
-          lowerRow.includes('udhaar') ||
-          lowerRow.includes('udhar') ||
-          lowerRow.includes('baki');
+    // Extra shorthand credit/debit markers common in paper ledgers
+    let txType: TransactionType = parsed.txType;
+    let cashDirection: CashDirection = parsed.cashDirection;
+    const lowerRow = lineWithoutDate.toLowerCase();
 
-        if (isCreditSale) {
-          rowType = 'income';
-          rowCategory = 'Credit Sale';
-        } else if (
-          lowerRow.includes('sale') ||
-          lowerRow.includes('sold') ||
-          /\bcr\b/.test(lowerRow) ||
-          lowerRow.includes('ఆదాయం') ||
-          lowerRow.includes('जमा')
-        ) {
-          rowType = 'income';
-          rowCategory = 'Sales';
-        }
-
-        rows.push({
-          id: `ledger-row-${Date.now()}-${rows.length}`,
-          date: lastKnownDate,
-          note: noteText,
-          amount: rowAmount,
-          type: rowType,
-          category: rowCategory,
-        });
+    if (txType === 'unknown') {
+      if (/\bcr\b/.test(lowerRow) || lowerRow.includes('ఆదాయం') || lowerRow.includes('जमा')) {
+        txType = 'sale';
+        cashDirection = 'in';
+      } else if (/\bdr\b/.test(lowerRow) || lowerRow.includes('ఖర్చు') || lowerRow.includes('नामे')) {
+        txType = 'expense';
+        cashDirection = 'out';
       }
     }
+
+    const rowType = getLegacyTypeForTxType(txType, cashDirection, 'expense');
+    const rowCategory = isKnownTxType(txType)
+      ? parsed.category || TRANSACTION_TYPE_MAP[txType].defaultCategory
+      : '';
+
+    const noteText = cleanOcrNote(lineWithoutDate, rowAmount);
+    const unreadableFields = collectUnreadableFields(rowAmount, txType, cashDirection);
+    const needsClarification = unreadableFields.length > 0;
+
+    rows.push({
+      id: `ledger-row-${Date.now()}-${rows.length}`,
+      date: lastKnownDate,
+      note: noteText,
+      amount: rowAmount,
+      type: rowType,
+      txType,
+      cashDirection,
+      category: rowCategory,
+      party: '',
+      confidence: needsClarification ? 0.4 : 0.7,
+      needsClarification,
+      unreadableFields,
+    });
   }
 
   return rows;
 }
 
+function clampConfidence(val: unknown, fallback = 0): number {
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return Math.max(0, Math.min(1, val));
+  }
+  return fallback;
+}
+
+function inferMimeTypeFromDataUrl(imageBase64?: string, explicitMimeType?: string): string {
+  if (explicitMimeType && explicitMimeType.trim()) {
+    return explicitMimeType.trim();
+  }
+  if (imageBase64) {
+    const match = imageBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/i);
+    if (match && match[1]) return match[1];
+  }
+  return 'image/jpeg';
+}
+
+function buildPayloadFromAi(
+  aiData: any,
+  rawText: string,
+  localFallback: ParsedSlipResult,
+  localRows: ParsedLedgerRow[]
+): ParsedOcrPayload | null {
+  if (!aiData) return null;
+
+  const topConfidence = clampConfidence(aiData.confidence, 0);
+
+  if (aiData.mode === 'multi_entry_ledger' && Array.isArray(aiData.ledgerRows) && aiData.ledgerRows.length > 0) {
+    const formattedRows: ParsedLedgerRow[] = aiData.ledgerRows.map((r: any, idx: number) => {
+      const amount =
+        typeof r.amount === 'number' && Number.isFinite(r.amount) && r.amount > 0
+          ? r.amount
+          : Number(normalizeIndicDigits(String(r.amount || ''))) || 0;
+
+      // Derive txType/direction honestly from AI fields (never guess!)
+      const rawTxType = r.txType ?? (r.type === 'income' ? 'sale' : r.type === 'expense' ? 'expense' : 'unknown');
+      const txType = sanitizeTxType(rawTxType);
+      const rawDir =
+        r.cashDirection ??
+        (isKnownTxType(txType) ? TRANSACTION_TYPE_MAP[txType].defaultDirection : 'unknown');
+      const cashDirection = sanitizeCashDirection(rawDir);
+      const legacyType = getLegacyTypeForTxType(txType, cashDirection, 'expense');
+      const rowConfidence = clampConfidence(r.confidence, topConfidence);
+      const unreadableFields = Array.isArray(r.unreadableFields)
+        ? r.unreadableFields.map(String)
+        : collectUnreadableFields(amount > 0 ? amount : undefined, txType, cashDirection);
+
+      return {
+        id: `ai-row-${Date.now()}-${idx}`,
+        date: r.date ? normalizeDate(r.date) : localFallback.date,
+        note: typeof r.note === 'string' ? r.note.trim() : '',
+        amount,
+        type: legacyType,
+        txType,
+        cashDirection,
+        category: typeof r.category === 'string' && r.category.trim()
+          ? r.category.trim()
+          : isKnownTxType(txType)
+          ? TRANSACTION_TYPE_MAP[txType].defaultCategory
+          : '',
+        party: typeof r.party === 'string' ? r.party.trim() : '',
+        confidence: rowConfidence,
+        needsClarification: Boolean(r.needsClarification) || unreadableFields.length > 0,
+        unreadableFields,
+      };
+    });
+
+    const anyNeedsClarification = formattedRows.some((row) => row.needsClarification);
+    const unreadableFields = Array.from(
+      new Set(formattedRows.flatMap((row) => row.unreadableFields || []))
+    );
+
+    return {
+      mode: 'multi_entry_ledger',
+      singleSlip: localFallback,
+      ledgerRows: formattedRows,
+      source: 'gemini_ai',
+      needsClarification: anyNeedsClarification,
+      unreadableFields,
+    };
+  }
+
+  if (aiData.singleSlip) {
+    const s = aiData.singleSlip;
+    const rawAmount =
+      s.totalAmount !== null && s.totalAmount !== undefined && s.totalAmount !== ''
+        ? Number(normalizeIndicDigits(String(s.totalAmount)))
+        : undefined;
+    const totalAmount =
+      rawAmount !== undefined && Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : undefined;
+
+    const rawTxType =
+      s.txType ?? (s.type === 'income' ? 'sale' : s.type === 'expense' ? 'expense' : 'unknown');
+    const txType = sanitizeTxType(rawTxType);
+    const rawDir =
+      s.cashDirection ??
+      (isKnownTxType(txType) ? TRANSACTION_TYPE_MAP[txType].defaultDirection : 'unknown');
+    const cashDirection = sanitizeCashDirection(rawDir);
+    const legacyType = getLegacyTypeForTxType(txType, cashDirection, 'expense');
+    const realConfidence = clampConfidence(s.confidence ?? aiData.confidence, 0);
+
+    const aiUnreadable = Array.isArray(s.unreadableFields)
+      ? s.unreadableFields.map(String)
+      : Array.isArray(aiData.unreadableFields)
+      ? aiData.unreadableFields.map(String)
+      : [];
+    const unreadableFields = Array.from(
+      new Set([...aiUnreadable, ...collectUnreadableFields(totalAmount, txType, cashDirection)])
+    );
+    const needsClarification = Boolean(s.needsClarification || aiData.needsClarification) || unreadableFields.length > 0;
+
+    return {
+      mode: 'single_slip',
+      singleSlip: {
+        vendor: typeof s.vendor === 'string' ? s.vendor.trim() : typeof s.party === 'string' ? s.party.trim() : '',
+        date: s.date ? normalizeDate(s.date) : localFallback.date,
+        totalAmount,
+        type: legacyType,
+        txType,
+        cashDirection,
+        category: typeof s.category === 'string' && s.category.trim()
+          ? s.category.trim()
+          : isKnownTxType(txType)
+          ? TRANSACTION_TYPE_MAP[txType].defaultCategory
+          : '',
+        note: typeof s.note === 'string' ? s.note.trim() : '',
+        lineItems: Array.isArray(s.lineItems) ? s.lineItems : [],
+        confidence: realConfidence,
+        rawText,
+        needsClarification,
+        unreadableFields,
+      },
+      ledgerRows: localRows,
+      source: 'gemini_ai',
+      needsClarification,
+      unreadableFields,
+    };
+  }
+
+  return null;
+}
+
 /**
- * Full OCR & Ledger pipeline with smart local parsing and Gemini AI fallback.
+ * Full OCR & Ledger pipeline:
+ * - Whenever `imageBase64` is provided, calls Gemini Vision (`/api/ai/ocr-parse`) FIRST
+ *   so noisy Tesseract text never short-circuits Vision extraction.
+ * - Falls back to honest local parsing ONLY when offline or AI fails / returns success: false.
+ * - Never fabricates confidence (preserves real returned confidence).
  */
 export async function parseReceiptOrLedgerWithAiFallback(
   rawText: string,
   language: string = 'en',
-  imageBase64?: string
+  imageBase64?: string,
+  mimeType?: string
 ): Promise<ParsedOcrPayload> {
-  // 1. Run local heuristic extraction
-  const singleSlip = extractSmartSlipData(rawText);
-  const ledgerRows = extractLedgerRows(rawText);
+  const effectiveMimeType = inferMimeTypeFromDataUrl(imageBase64, mimeType);
+  const localSlip = extractSmartSlipData(rawText);
+  const localRows = extractLedgerRows(rawText);
 
-  // If local parsing detected a clear multi-entry ledger page (3 or more rows with amounts)
-  if (ledgerRows.length >= 3) {
-    return {
-      mode: 'multi_entry_ledger',
-      singleSlip,
-      ledgerRows,
-      source: 'local_parser',
-    };
-  }
+  const tryAiExtraction = async (): Promise<ParsedOcrPayload | null> => {
+    try {
+      const authHeaders = await getClientAuthHeaders(undefined, { 'Content-Type': 'application/json' });
+      const res = await fetch('/api/ai/ocr-parse', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          ocrText: rawText,
+          imageBase64,
+          mimeType: effectiveMimeType,
+          language,
+        }),
+      });
 
-  // If single slip local parsing has high confidence, return local result
-  if (singleSlip.totalAmount && singleSlip.confidence >= 0.8) {
-    return {
-      mode: 'single_slip',
-      singleSlip,
-      ledgerRows,
-      source: 'local_parser',
-    };
-  }
-
-  // 2. Fallback: Call Gemini AI extraction endpoint (/api/ai/ocr-parse)
-  try {
-    const authHeaders = await getClientAuthHeaders(undefined, { 'Content-Type': 'application/json' });
-    const res = await fetch('/api/ai/ocr-parse', {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        ocrText: rawText,
-        imageBase64,
-        language,
-      }),
-    });
-
-    if (res.ok) {
+      if (!res.ok) return null;
       const responseData = await res.json();
-      if (responseData.success && responseData.data) {
-        const aiData = responseData.data;
+      if (!responseData?.success || !responseData?.data) return null;
 
-        if (aiData.mode === 'multi_entry_ledger' && Array.isArray(aiData.ledgerRows) && aiData.ledgerRows.length > 0) {
-          const formattedRows: ParsedLedgerRow[] = aiData.ledgerRows.map((r: any, idx: number) => ({
-            id: `ai-row-${Date.now()}-${idx}`,
-            date: r.date ? normalizeDate(r.date) : singleSlip.date,
-            note: r.note || `Ledger item ${idx + 1}`,
-            amount: Number(r.amount) || 0,
-            type: r.type === 'income' ? 'income' : 'expense',
-            category: r.category || 'General',
-          }));
-
-          return {
-            mode: 'multi_entry_ledger',
-            singleSlip,
-            ledgerRows: formattedRows,
-            source: 'gemini_ai',
-          };
-        }
-
-        if (aiData.singleSlip) {
-          const s = aiData.singleSlip;
-          return {
-            mode: 'single_slip',
-            singleSlip: {
-              vendor: s.vendor || singleSlip.vendor,
-              date: s.date ? normalizeDate(s.date) : singleSlip.date,
-              totalAmount: s.totalAmount ?? singleSlip.totalAmount,
-              type: s.type === 'income' ? 'income' : 'expense',
-              category: s.category || singleSlip.category,
-              note: s.note || singleSlip.note,
-              lineItems: Array.isArray(s.lineItems) ? s.lineItems : singleSlip.lineItems,
-              confidence: 0.95,
-              rawText,
-            },
-            ledgerRows,
-            source: 'gemini_ai',
-          };
-        }
-      }
+      return buildPayloadFromAi(responseData.data, rawText, localSlip, localRows);
+    } catch (aiErr) {
+      console.warn('[OCR Engine] Gemini AI extraction failed; falling back to local parser:', aiErr);
+      return null;
     }
-  } catch (aiErr) {
-    console.warn('[OCR Engine] Gemini AI extraction failed; using local parser result:', aiErr);
+  };
+
+  // 1. Whenever an image is provided, try Gemini Vision FIRST!
+  if (imageBase64) {
+    const aiPayload = await tryAiExtraction();
+    if (aiPayload) {
+      return aiPayload;
+    }
+  } else {
+    // Text-only path: if local parser is confident and unambiguous, return it
+    if (localRows.length >= 3 && localRows.every((r) => !r.needsClarification)) {
+      return {
+        mode: 'multi_entry_ledger',
+        singleSlip: localSlip,
+        ledgerRows: localRows,
+        source: 'local_parser',
+        needsClarification: false,
+        unreadableFields: [],
+      };
+    }
+
+    if (
+      localSlip.totalAmount &&
+      localSlip.totalAmount > 0 &&
+      isKnownTxType(localSlip.txType) &&
+      localSlip.cashDirection !== 'unknown' &&
+      localSlip.confidence >= 0.8
+    ) {
+      return {
+        mode: 'single_slip',
+        singleSlip: localSlip,
+        ledgerRows: localRows,
+        source: 'local_parser',
+        needsClarification: false,
+        unreadableFields: [],
+      };
+    }
+
+    // Otherwise try AI text extraction
+    const aiPayload = await tryAiExtraction();
+    if (aiPayload) {
+      return aiPayload;
+    }
   }
 
-  // 3. Return local result if AI unavailable or failed
+  // 2. Fallback to honest local parser result
+  const useMulti = localRows.length >= 2;
+  const fallbackNeedsClarification = useMulti
+    ? localRows.some((r) => r.needsClarification)
+    : Boolean(localSlip.needsClarification);
+  const fallbackUnreadable = useMulti
+    ? Array.from(new Set(localRows.flatMap((r) => r.unreadableFields || [])))
+    : localSlip.unreadableFields || [];
+
   return {
-    mode: ledgerRows.length >= 2 ? 'multi_entry_ledger' : 'single_slip',
-    singleSlip,
-    ledgerRows,
+    mode: useMulti ? 'multi_entry_ledger' : 'single_slip',
+    singleSlip: localSlip,
+    ledgerRows: localRows,
     source: 'local_parser',
+    needsClarification: fallbackNeedsClarification,
+    unreadableFields: fallbackUnreadable,
   };
 }

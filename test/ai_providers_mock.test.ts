@@ -32,7 +32,7 @@ async function runTests() {
   };
 
   try {
-    // 1. Gemini primary (default gemini-3.8-flash) even when OPENAI_API_KEY & NVIDIA_API_KEY are set
+    // 1. Gemini primary (default gemini-3.5-flash-lite) even when OPENAI_API_KEY & NVIDIA_API_KEY are set
     clearKeys();
     process.env.OPENAI_API_KEY = 'test-openai-key';
     process.env.NVIDIA_API_KEY = 'test-nvidia-key';
@@ -63,12 +63,12 @@ async function runTests() {
     });
     assert.equal(geminiRes.success, true);
     assert.equal(geminiRes.provider, 'gemini');
-    assert.equal(geminiRes.model, 'gemini-3.8-flash');
+    assert.equal(geminiRes.model, 'gemini-3.5-flash-lite');
     assert.equal(geminiRes.text, 'Gemini 3.8 mocked reply');
     assert.equal(calledUrls.length, 1);
     assert.equal(
       calledUrls[0],
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent'
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
     );
     assert.equal(calledHeaders['x-goog-api-key'], 'test-gemini-key');
     assert.equal(calledBody.systemInstruction.parts[0].text, 'Sys Gemini');
@@ -151,7 +151,7 @@ async function runTests() {
     assert.equal(errRes.success, false);
     assert.equal(errRes.text, '');
 
-    // 6. Business Advisor labeling: Live AI (Google Gemini • gemini-3.8-flash) vs Offline rules
+    // 6. Business Advisor labeling: Live AI (Google Gemini • gemini-3.5-flash-lite) vs Offline rules
     clearKeys();
     process.env.GEMINI_API_KEY = 'test-gemini-key';
     globalThis.fetch = (async (url: any) => {
@@ -216,8 +216,8 @@ async function runTests() {
       userQuery: 'Live AI test query unique 1',
     });
     assert.ok(
-      liveBiz.providerUsed.startsWith('Live AI (Google Gemini • gemini-3.8-flash)'),
-      `Expected Live AI (Google Gemini • gemini-3.8-flash) label, got: ${liveBiz.providerUsed}`
+      liveBiz.providerUsed.startsWith('Live AI (Google Gemini • gemini-3.5-flash-lite)'),
+      `Expected Live AI (Google Gemini • gemini-3.5-flash-lite) label, got: ${liveBiz.providerUsed}`
     );
 
     clearKeys();
@@ -234,7 +234,7 @@ async function runTests() {
       `Expected Offline rules label, got: ${offlineBiz.providerUsed}`
     );
 
-    // 7. Finance Advisor route labeling: Live AI (Google Gemini • gemini-3.8-flash) vs Offline rules
+    // 7. Finance Advisor route labeling: Live AI (Google Gemini • gemini-3.5-flash-lite) vs Offline rules
     clearKeys();
     process.env.GEMINI_API_KEY = 'test-gemini-key';
     globalThis.fetch = (async (url: any) => {
@@ -269,8 +269,8 @@ async function runTests() {
     const liveFinRes = await financeAdvisorPost(liveFinReq);
     const liveFinJson = await liveFinRes.json();
     assert.ok(
-      liveFinJson.providerUsed.startsWith('Live AI (Google Gemini • gemini-3.8-flash)'),
-      `Expected Live AI (Google Gemini • gemini-3.8-flash) label in finance route, got: ${liveFinJson.providerUsed}`
+      liveFinJson.providerUsed.startsWith('Live AI (Google Gemini • gemini-3.5-flash-lite)'),
+      `Expected Live AI (Google Gemini • gemini-3.5-flash-lite) label in finance route, got: ${liveFinJson.providerUsed}`
     );
 
     clearKeys();

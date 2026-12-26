@@ -102,8 +102,8 @@ export function ConsentScreen({ userId, userEmail, onAccept, onSignOut }: Consen
               </h2>
               <p className="mt-0.5 text-[11px] text-muted-foreground leading-relaxed">
                 {isTe
-                  ? 'ఆన్‌లైన్ AI ఫీచర్‌లను ఉపయోగించినప్పుడు, మీ వాయిస్ రికార్డింగ్‌లు మరియు వ్యాపార డేటా Groq (స్పీచ్-టు-టెక్స్ట్ ట్రాన్స్‌క్రిప్షన్ కోసం), Google Gemini (సలహా & టెక్స్ట్-టు-స్పీచ్ కోసం), మరియు NVIDIA (ఫాల్‌బ్యాక్ సలహా కోసం) కు పంపబడతాయి.'
-                  : 'When online AI features are used, your voice recordings and business data are sent to Groq (speech-to-text transcription), Google Gemini (advisory & text-to-speech), and NVIDIA (fallback advisory).'}
+                  ? 'ఆన్‌లైన్ AI ఫీచర్‌లను ఉపయోగించినప్పుడు, మీ వాయిస్ రికార్డింగ్‌లు ElevenLabs / Sarvam AI (స్పీచ్-టు-టెక్స్ట్ & టెక్స్ట్-టు-స్పీచ్ కోసం), అప్‌లోడ్ చేసిన రశీదు/లెడ్జర్ ఫోటోలు Google (Gemini Vision OCR కోసం), మరియు వ్యాపార డేటా Google Gemini / NVIDIA (సలహా వివరణల కోసం) కు పంపబడతాయి.'
+                  : 'When online AI features are used, voice recordings are sent to ElevenLabs / Sarvam AI (speech-to-text & text-to-speech), uploaded receipt/ledger photos are sent to Google (Gemini Vision) for OCR extraction, and business data is sent to Google Gemini / NVIDIA for advisory explanations.'}
               </p>
             </div>
           </div>
@@ -132,8 +132,8 @@ export function ConsentScreen({ userId, userEmail, onAccept, onSignOut }: Consen
           />
           <span className="text-xs font-medium text-foreground leading-relaxed">
             {isTe
-              ? 'నా వ్యాపార ప్రొఫైల్, డిజిటల్ లాగ్‌బుక్, ఖాతా మరియు AI సలహా చరిత్రను సేవ్ చేయడానికి, అలాగే ఆన్‌లైన్ AI ఫీచర్‌లను ఉపయోగించినప్పుడు వాయిస్ రికార్డింగ్‌లు మరియు వ్యాపార డేటాను Groq, Google మరియు NVIDIA కు పంపడానికి నేను అంగీకరిస్తున్నాను.'
-              : 'I understand and consent to saving my business profile, digital logbook, Khata ledger, and AI advisory history, and to sending voice recordings and business data to Groq, Google, and NVIDIA when using online AI features.'}
+              ? 'నా వ్యాపార ప్రొఫైల్, డిజిటల్ లాగ్‌బుక్, ఖాతా మరియు AI సలహా చరిత్రను సేవ్ చేయడానికి, అలాగే ఆన్‌లైన్ AI ఫీచర్‌లను ఉపయోగించినప్పుడు వాయిస్ రికార్డింగ్‌లను ElevenLabs / Sarvam AI కు, రశీదు/లెడ్జర్ ఫోటోలను Google (Gemini Vision) కు, మరియు వ్యాపార డేటాను Google Gemini / NVIDIA కు పంపడానికి నేను అంగీకరిస్తున్నాను.'
+              : 'I understand and consent to saving my business profile, digital logbook, Khata ledger, and AI advisory history, and to sending voice recordings to ElevenLabs / Sarvam AI, uploaded receipt/ledger photos to Google (Gemini Vision), and business data to Google Gemini / NVIDIA when using online AI features.'}
           </span>
         </label>
 
