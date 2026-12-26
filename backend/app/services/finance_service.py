@@ -946,6 +946,7 @@ def generate_finance_advice(req: FinanceAdviceRequest) -> FinanceAdviceResponse:
     top_scheme = schemes[0] if schemes else None
     scheme_name = top_scheme.name if top_scheme else "Micro Finance Scheme"
 
+    is_hi = req.language == "hi"
     # Base plain-language explanation grounded in deterministic math
     if is_te:
         loan_exp = (
@@ -953,6 +954,13 @@ def generate_finance_advice(req: FinanceAdviceRequest) -> FinanceAdviceResponse:
             f"ఇందులో మీ స్వంత మూలధన వాటా ₹{req.marginCapital:,.0f} (10%) కాగా, బ్యాంక్ ద్వారా లభించే రుణం ₹{req.loanAmount:,.0f} (90%). "
             f"ప్రతి 3 నెలలకు తగ్గుతున్న అసలుపై చెల్లించాల్సిన EMI ₹{req.quarterlyEmi:,.0f}. "
             f"మీ ప్రొఫైల్ ప్రకారం '{top_scheme.nameTe if top_scheme else scheme_name}' పథకం అత్యుత్తమంగా సరిపోతుంది ({top_scheme.whyRecommendedTe if top_scheme else ''})."
+        )
+    elif is_hi:
+        loan_exp = (
+            f"आपके {cat_clean} व्यवसाय के लिए कुल परियोजना लागत ₹{req.projectCost:,.0f} है। "
+            f"इसमें आपका मार्जिन योगदान ₹{req.marginCapital:,.0f} (10%) और बैंक ऋण ₹{req.loanAmount:,.0f} (90%) है। "
+            f"आपकी त्रैमासिक किस्त (EMI) ₹{req.quarterlyEmi:,.0f} होगी। "
+            f"आपकी प्रोफ़ाइल के अनुसार '{scheme_name}' योजना सबसे उपयुक्त है।"
         )
     else:
         loan_exp = (
@@ -1096,7 +1104,20 @@ def generate_finance_advice(req: FinanceAdviceRequest) -> FinanceAdviceResponse:
 
         # Grounded conversational fallback (uses verified calculation summary)
         if not reply_text:
-            reply_text = calc_res["summaryTe"] if is_te else calc_res["summary"]
+            if is_te:
+                reply_text = calc_res["summaryTe"]
+            elif is_hi:
+                reply_text = (
+                    f"आपके {cat_clean} व्यवसाय के लिए सत्यापित वित्तीय सारांश (ऑफ़लाइन नियम):\n"
+                    f"• कुल परियोजना लागत: ₹{req.projectCost:,.0f}\n"
+                    f"• आपकी मार्जिन पूंजी: ₹{req.marginCapital:,.0f}\n"
+                    f"• पात्र ऋण: ₹{req.loanAmount:,.0f}\n"
+                    f"• त्रैमासिक EMI: ₹{req.quarterlyEmi:,.0f}\n"
+                    f"• मासिक शुद्ध बचत: ₹{monthly_profit:,.0f} (आय: ₹{monthly_rev:,.0f}, खर्च: ₹{monthly_exp:,.0f})\n"
+                    f"• DSCR: {dscr}x"
+                )
+            else:
+                reply_text = calc_res["summary"]
     else:
         # Default greeting / executive advisor overview
         if is_te:
@@ -1105,6 +1126,12 @@ def generate_finance_advice(req: FinanceAdviceRequest) -> FinanceAdviceResponse:
                 f"మీకు ₹{req.loanAmount:,.0f} రుణం అవసరమవుతుంది, త్రైమాసిక వాయిదా ₹{req.quarterlyEmi:,.0f}. "
                 f"మీ ప్రొఫైల్ ఆధారంగా '{top_scheme.nameTe if top_scheme else scheme_name}' పథకం సిఫార్సు చేయబడింది. "
                 f"రుణ వివరాలు, మారటోరియం లేదా వర్కింగ్ క్యాపిటల్ గురించి ఏవైనా సందేహాలుంటే నన్ను అడగండి."
+            )
+        elif is_hi:
+            reply_text = (
+                f"नमस्ते! आपके {cat_clean} व्यवसाय के लिए वित्तीय विश्लेषण तैयार है। "
+                f"आपकी ₹{req.marginCapital:,.0f} मार्जिन पूंजी पर ₹{req.loanAmount:,.0f} का ऋण (त्रैमासिक किस्त ₹{req.quarterlyEmi:,.0f}) अनुमानित है। "
+                f"आपकी प्रोफ़ाइल के आधार पर '{scheme_name}' योजना उपयुक्त है। ब्याज दर, कार्यशील पूंजी या ऋण पात्रता के बारे में पूछें।"
             )
         else:
             reply_text = (

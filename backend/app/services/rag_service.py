@@ -171,6 +171,57 @@ class AdvisorCache:
 
 _advisor_cache = AdvisorCache()
 
+
+def _extract_district_token(location: str) -> str:
+    """Return the primary district/city name before any comma (e.g., 'Warangal, Telangana' -> 'Warangal')."""
+    if not location:
+        return ""
+    return clean_for_english(location).split(",")[0].strip()
+
+
+def _district_matches_meta(location: str, meta: Dict[str, Any]) -> bool:
+    """Strictly verify that a ChromaDB district_demographics metadata dict matches the requested district."""
+    token = _extract_district_token(location).lower()
+    if not token or token in ("rural", "default_rural", "india"):
+        return False
+    name_val = clean_for_english(str(meta.get("name", ""))).lower()
+    dist_val = clean_for_english(str(meta.get("district", ""))).lower()
+    key_val = str(meta.get("key", "") or "").lower().replace("_", " ")
+    candidates = [c for c in (name_val, dist_val, key_val) if c]
+    if not candidates:
+        return False
+    return any(
+        token == c
+        or token in c.split()
+        or (len(token) >= 4 and token in c)
+        for c in candidates
+    )
+
+
+def _format_inr_indian(amount: float) -> str:
+    """Format INR in Indian digit grouping plus lakh wording when >= 1,00,000."""
+    n = int(round(float(amount or 0)))
+    neg = n < 0
+    s = str(abs(n))
+    if len(s) > 3:
+        head, tail = s[:-3], s[-3:]
+        groups = []
+        while len(head) > 2:
+            groups.append(head[-2:])
+            head = head[:-2]
+        if head:
+            groups.append(head)
+        formatted = ",".join(reversed(groups)) + "," + tail
+    else:
+        formatted = s
+    sign = "-" if neg else ""
+    if abs(n) >= 100000:
+        lakhs = abs(n) / 100000.0
+        lakh_str = f"{lakhs:.2f}".rstrip("0").rstrip(".")
+        return f"{sign}₹{formatted} ({lakh_str} lakh rupees)"
+    return f"{sign}₹{formatted}"
+
+
 class RAGService:
     def _build_compact_context(
         self,
@@ -189,6 +240,10 @@ class RAGService:
         is_te = language == "te"
         signals = []
         for item in retrieved_items:
+            meta = item.get("metadata", {}) or {}
+            # Never leak a different district's demographics into the prompt context
+            if meta.get("type") == "district_demographics" and not _district_matches_meta(district_name, meta):
+                continue
             doc = item.get("document", "").strip()
             cleaned_lines = [
                 l.strip() for l in doc.splitlines()
@@ -823,8 +878,10 @@ class RAGService:
             return cached_result
 
         is_te = req.language == "te"
-        loc_str = req.location or "Warangal"
+        is_hi = req.language == "hi"
+        loc_str = (req.location or "").strip()
         clean_loc = clean_for_english(loc_str)
+        district_token = _extract_district_token(clean_loc)
 
         # 1. Multi-turn Domain & Intent Detection (Current query has HIGHEST priority)
         history_dicts = [{"role": h.role, "content": h.content} for h in req.history] if req.history else []
@@ -874,6 +931,10 @@ class RAGService:
             meta = item.get("metadata", {})
             dist = item.get("distance", 1.0)
             
+            # Never cite a mismatched district in sourcesUsed chips either
+            if meta.get("type") == "district_demographics" and not _district_matches_meta(clean_loc, meta):
+                continue
+
             if dist < 1.35 or not req.userQuery:
                 source_label = meta.get("name") or meta.get("category") or item.get("id")
                 clean_label = source_label if is_te else clean_for_english(str(source_label))
@@ -886,17 +947,15 @@ class RAGService:
                 elif best_cat_item is None:
                     best_cat_item = item
             elif meta.get("type") == "district_demographics":
-                meta_dist = (meta.get("name", "") + " " + meta.get("district", "")).lower()
-                if clean_loc.lower() in meta_dist:
-                    best_dist_item = item
-                elif best_dist_item is None:
+                # Strict district verification: NEVER silently fall back to another district (e.g. Lucknow Rural for Warangal)
+                if _district_matches_meta(clean_loc, meta):
                     best_dist_item = item
 
         # Supplement lookups if needed
-        if (clean_cat and not best_cat_item) or (clean_loc and not best_dist_item):
+        if (clean_cat and not best_cat_item) or (district_token and not best_dist_item):
             with ThreadPoolExecutor(max_workers=2) as executor:
                 cat_future = executor.submit(chroma_service.query_similar, f"Category benchmark: {clean_cat}", 2) if clean_cat and not best_cat_item else None
-                dist_future = executor.submit(chroma_service.query_similar, f"District demographics: {clean_loc}", 2) if clean_loc and not best_dist_item else None
+                dist_future = executor.submit(chroma_service.query_similar, f"District demographics: {district_token}", 4) if district_token and not best_dist_item else None
                 if cat_future:
                     spec_cat = cat_future.result()
                     if spec_cat:
@@ -904,7 +963,11 @@ class RAGService:
                 if dist_future:
                     spec_dist = dist_future.result()
                     if spec_dist:
-                        best_dist_item = spec_dist[0]
+                        for cand in spec_dist:
+                            c_meta = cand.get("metadata", {}) or {}
+                            if c_meta.get("type") == "district_demographics" and _district_matches_meta(clean_loc, c_meta):
+                                best_dist_item = cand
+                                break
 
         if best_cat_item:
             c_meta = best_cat_item.get("metadata", {})
@@ -934,14 +997,19 @@ class RAGService:
                         dist_commercial_hubs = [h.strip() for h in parts[1].split(",") if h.strip()]
                         break
 
-        if not dist_commercial_hubs:
+        if not dist_commercial_hubs and district_token:
             try:
                 pop_file = settings.DATA_DIR / "population-data.json"
                 if pop_file.exists():
                     with open(pop_file, "r", encoding="utf-8") as f:
                         pdata = json.load(f).get("districts", {})
+                    tok_low = district_token.lower()
                     for d_key, d_val in pdata.items():
-                        if d_key.lower() in clean_loc.lower() or clean_loc.lower() in d_key.lower() or clean_loc.lower() in d_val.get("name", "").lower():
+                        if d_key == "default_rural":
+                            continue
+                        d_name_clean = clean_for_english(str(d_val.get("name", ""))).lower()
+                        if tok_low == d_key.lower() or (len(tok_low) >= 4 and (tok_low in d_key.lower() or tok_low in d_name_clean)):
+                            district_name = d_val.get("name", district_name)
                             hubs = d_val.get("commercialHubs", [])
                             if isinstance(hubs, list):
                                 dist_commercial_hubs = hubs
@@ -950,6 +1018,9 @@ class RAGService:
                             break
             except Exception as e:
                 print(f"[WARN] Failed to read population-data.json: {e}")
+
+        if not best_dist_item and not dist_commercial_hubs and district_token:
+            district_name = district_token
 
         # Clean names based on target language
         display_category = clean_for_telugu(category_name) if is_te else clean_for_english(category_name)
@@ -1088,26 +1159,31 @@ class RAGService:
                         f"and explain why each area is advantageous for {display_category} (e.g., fodder availability, water resources, milk chilling centers, transport/market access). "
                         f"Do NOT provide only generic criteria; name specific local locations from the district context."
                     )
+                margin_inr = _format_inr_indian(req.marginCapital)
                 prompt_query = (
                     f"BUSINESS PROFILE:\n"
                     f"- Enterprise Category: {display_category} (Domain: {detected_domain})\n"
                     f"- Location: {display_district}\n"
-                    f"- Promoter Margin Capital: ₹{req.marginCapital:,.0f}\n\n"
+                    f"- Promoter Margin Capital (own money): {margin_inr}\n\n"
                     f"CURRENT USER QUESTION:\n"
                     f"{req.userQuery}\n"
                     f"{calc_summary}{location_directive}\n\n"
                     f"STRICT INSTRUCTION: In the 'reply' field, answer the user's current question directly. "
+                    f"Quote the promoter margin capital EXACTLY as {margin_inr} — do NOT add or drop zeros or confuse it with benchmark project cost. "
+                    f"Keep the location strictly as {display_district}; never substitute another district. "
                     f"Focus 100% on {display_category} ({detected_domain}). DO NOT mention any other unrelated business domains (e.g. if category is Handloom, do NOT mention cows/dairy/milk). "
                     f"Provide domain-grounded actionable facts."
                 )
             else:
+                margin_inr = _format_inr_indian(req.marginCapital)
                 prompt_query = (
                     f"BUSINESS PROFILE:\n"
                     f"- Enterprise Category: {display_category} (Domain: {detected_domain})\n"
                     f"- Location: {display_district}\n"
-                    f"- Promoter Margin Capital: ₹{req.marginCapital:,.0f}\n\n"
+                    f"- Promoter Margin Capital (own money): {margin_inr}\n\n"
                     f"CURRENT INQUIRY:\n"
-                    f"Provide an initial comprehensive business viability assessment for starting or operating a {display_category} unit in {display_district}."
+                    f"Provide an initial comprehensive business viability assessment for starting or operating a {display_category} unit in {display_district}. "
+                    f"Quote the promoter margin capital EXACTLY as {margin_inr} — do NOT add or drop zeros or confuse it with benchmark project cost."
                 )
 
             ai_data = gemini_service.generate_grounded_advice(
@@ -1135,6 +1211,7 @@ class RAGService:
                 district_name=display_district,
                 category_name=display_category,
                 is_te=is_te,
+                is_hi=is_hi,
                 user_query=req.userQuery,
                 mandi_trends=display_mandi,
                 seasonality=seasonality_text,
@@ -1202,7 +1279,11 @@ class RAGService:
                     f"{display_district} అధికారిక మార్కెట్ బెంచ్‌మార్క్‌ల ఆధారంగా విశ్లేషణ చేయబడింది.",
                     "ఈ అంచనాలు కేవలం వ్యూహాత్మక మార్గదర్శకత్వం కోసం మాత్రమే.",
                 ] if is_te else [
-                    f"Margin capital of ₹{req.marginCapital:,.0f} represents 10% of total project outlay under standard priority-sector schemes.",
+                    f"मार्जिन पूंजी {_format_inr_indian(req.marginCapital)} मानक प्राथमिकता-क्षेत्र योजनाओं के तहत कुल परियोजना लागत का 10% दर्शाती है।",
+                    f"बाज़ार डेटा {display_district} ज़िला बेंचमार्क और APMC रिकॉर्ड पर आधारित है।",
+                    "AI अनुमान केवल रणनीतिक मार्गदर्शन के लिए हैं और ऋण स्वीकृति की गारंटी नहीं देते।",
+                ] if is_hi else [
+                    f"Margin capital of {_format_inr_indian(req.marginCapital)} represents 10% of total project outlay under standard priority-sector schemes.",
                     f"Market data grounded on {display_district} district benchmarks and APMC records.",
                     "AI estimates provide strategic guidance and do not guarantee loan sanction.",
                 ]
@@ -1243,6 +1324,7 @@ class RAGService:
         margin_capital: float = 100000.0,
         intent_info: Optional[Dict[str, Any]] = None,
         commercial_hubs: Optional[List[str]] = None,
+        is_hi: bool = False,
     ) -> Dict[str, Any]:
         """
         Intelligent, calculation-aware grounded fallback that produces exact mathematical answers
@@ -1982,6 +2064,16 @@ class RAGService:
                     f"• వాణిజ్య కేంద్రాలు: {hub_list}.\n"
                     f"• గమనిక: మా నాలెడ్జ్ బేస్ లోని ధృవీకరించబడిన ఆధారాల ఆధారంగా ఈ సమాచారం అందించబడింది. నిర్దిష్ట క్షేత్ర స్థాయి వివరాల కోసం స్థానిక మండల అధికారులను సంప్రదించండి."
                 )
+            elif is_hi:
+                margin_inr = _format_inr_indian(margin_capital)
+                reply_text = (
+                    f"{district_name} ज़िले में {category_name} व्यवसाय के लिए ग्राउंडेड सलाह:\n\n"
+                    f"• आपकी मार्जिन पूंजी (अपना पैसा): {margin_inr}।\n"
+                    f"• मूल्य एवं मार्जिन: ज़िले के APMC मंडी बेंचमार्क ({pricing_band}) के अनुसार अपेक्षित परिचालन मार्जिन {margin_target}।\n"
+                    f"• परिचालन खर्च: चारा/कच्चा माल 55%, रखरखाव/पशु चिकित्सा 10%, श्रम 20%, बिजली व परिवहन 15%।\n"
+                    f"• मुख्य वाणिज्यिक केंद्र: {hub_list}।\n"
+                    f"• नोट: यह जानकारी {district_name} के उपलब्ध डेटा व श्रेणी बेंचमार्क पर आधारित है (ऑफ़लाइन नियम)।"
+                )
             else:
                 reply_text = (
                     f"Grounded business advisory for {category_name} in {district_name}:\n\n"
@@ -1993,6 +2085,8 @@ class RAGService:
         else:
             if is_te:
                 reply_text = f"{district_name} పరిధిలో {category_name} వ్యాపారానికి సంబంధించిన సమగ్ర హైపర్-లోకల్ సాధ్యాసాధ్యాల విశ్లేషణ సిద్ధంగా ఉంది."
+            elif is_hi:
+                reply_text = f"{district_name} में {category_name} व्यवसाय के लिए आपकी मार्जिन पूंजी {_format_inr_indian(margin_capital)} के आधार पर व्यवहार्यता विश्लेषण तैयार है।"
             else:
                 reply_text = f"Comprehensive hyper-local viability analysis generated for {category_name} in {district_name}."
 
