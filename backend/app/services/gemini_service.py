@@ -14,7 +14,33 @@ class GeminiService:
         self.nvidia_model = settings.NVIDIA_MODEL or "nvidia/nemotron-3-ultra-550b-a55b"
         self.client = None
         self.last_model_used = None
+        self.last_failure_reason: Optional[str] = None
+        self._last_gemini_error: Optional[str] = None
+        self._last_nvidia_error: Optional[str] = None
         self._init_client()
+
+    @staticmethod
+    def _sanitize_error_reason(provider: str, err_text: str) -> str:
+        """Return a short, secret-free failure label suitable for user-facing fallback notices."""
+        lower = (err_text or "").lower()
+        if "429" in lower or "quota" in lower or "resource_exhausted" in lower:
+            return f"{provider} 429 quota exceeded"
+        if "401" in lower or "403" in lower or "api_key" in lower or "unauthorized" in lower or "permission" in lower:
+            return f"{provider} auth error"
+        if "timeout" in lower or "timed out" in lower:
+            return f"{provider} timeout"
+        if "503" in lower or "unavailable" in lower:
+            return f"{provider} unavailable"
+        if "404" in lower:
+            return f"{provider} model not found"
+        return f"{provider} unavailable"
+
+    def _record_all_providers_failed(self) -> None:
+        parts = [p for p in (self._last_gemini_error, self._last_nvidia_error) if p]
+        if not parts:
+            self.last_failure_reason = "No AI provider configured or available"
+        else:
+            self.last_failure_reason = "; ".join(parts)
 
     def _init_client(self):
         if self.api_key:
@@ -40,8 +66,10 @@ class GeminiService:
         json_mode: bool = True,
     ) -> Optional[str]:
         if not self.nvidia_api_key:
+            self._last_nvidia_error = None
             return None
         import httpx
+        self._last_nvidia_error = None
         candidate_models = [
             self.nvidia_model,
             "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
@@ -63,6 +91,7 @@ class GeminiService:
                     ],
                     "temperature": temperature,
                     "max_tokens": max_tokens,
+                    "chat_template_kwargs": {"enable_thinking": False},
                 }
                 if json_mode:
                     payload["response_format"] = {"type": "json_object"}
@@ -75,8 +104,14 @@ class GeminiService:
                 t_dur = (time.time() - t_start) * 1000
                 if resp.status_code == 200:
                     data = resp.json()
-                    content = data["choices"][0]["message"]["content"]
+                    content = (data.get("choices") or [{}])[0].get("message", {}).get("content")
+                    if not content or not str(content).strip():
+                        self._last_nvidia_error = "NVIDIA empty response"
+                        llm_monitor.record_request_failure("secondary", model, "EMPTY_CONTENT", "Empty response content")
+                        continue
                     self.last_model_used = f"NVIDIA NIM • {model}"
+                    self.last_failure_reason = None
+                    self._last_nvidia_error = None
                     usage = data.get("usage") or {}
                     llm_monitor.record_request_success(
                         "secondary",
@@ -90,6 +125,7 @@ class GeminiService:
                     return content
                 else:
                     err_msg = resp.text[:150]
+                    self._last_nvidia_error = self._sanitize_error_reason("NVIDIA", f"HTTP {resp.status_code} {err_msg}")
                     print(f"[AI Advisory] Fallback request failed (HTTP {resp.status_code}) - {err_msg}")
                     llm_monitor.record_request_failure("secondary", model, f"HTTP_{resp.status_code}", err_msg, status_code=resp.status_code)
                     if resp.status_code in (401, 403, 404, 429, 503):
@@ -97,8 +133,11 @@ class GeminiService:
                         break
             except Exception as e:
                 t_dur = (time.time() - t_start) * 1000
+                self._last_nvidia_error = self._sanitize_error_reason("NVIDIA", str(e))
                 print(f"[AI Advisory] Fallback request timed out / exception ({e})")
                 llm_monitor.record_request_failure("secondary", model, "NETWORK_EXCEPTION", str(e))
+        if not self._last_nvidia_error:
+            self._last_nvidia_error = "NVIDIA unavailable"
         llm_monitor.record_fallback_activation("NVIDIA NIM", "local_fallback", "All NVIDIA candidate models failed or timed out")
         return None
 
@@ -111,10 +150,12 @@ class GeminiService:
         json_mode: bool = True,
     ) -> Optional[str]:
         if not (self.client and self.api_key):
+            self._last_gemini_error = None
             return None
         from google.genai import types
+        self._last_gemini_error = None
         candidate_models = list(
-            dict.fromkeys([m for m in [self.gemini_model, "gemini-3.8-flash", "gemini-2.5-flash"] if m])
+            dict.fromkeys([m for m in [self.gemini_model, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"] if m])
         )
         for model in candidate_models:
             t_start = time.time()
@@ -136,6 +177,8 @@ class GeminiService:
                 text = getattr(response, "text", None)
                 if text and text.strip():
                     self.last_model_used = f"Google Gemini • {model}"
+                    self.last_failure_reason = None
+                    self._last_gemini_error = None
                     usage_meta = getattr(response, "usage_metadata", None)
                     in_tok = getattr(usage_meta, "prompt_token_count", None) if usage_meta else None
                     out_tok = getattr(usage_meta, "candidates_token_count", None) if usage_meta else None
@@ -150,14 +193,19 @@ class GeminiService:
                     )
                     print(f"[AI Advisory] Gemini inference completed | Latency: {t_dur:.1f}ms | Status: SUCCESS")
                     return text
+                self._last_gemini_error = "Gemini empty response"
                 llm_monitor.record_request_failure("primary", model, "EMPTY_CONTENT", "Empty response content")
             except Exception as e:
                 err_str = str(e)
+                self._last_gemini_error = self._sanitize_error_reason("Gemini", err_str)
                 print(f"[AI Advisory] Gemini request failed ({err_str[:150]})")
                 llm_monitor.record_request_failure("primary", model, "NETWORK_EXCEPTION", err_str)
                 lower_err = err_str.lower()
-                if any(tok in lower_err for tok in ("401", "403", "api_key", "permission", "quota", "429")):
+                # Fast-fail only on invalid credentials/permissions; 429 quota falls back to next model
+                if any(tok in lower_err for tok in ("401", "403", "api_key", "permission")):
                     break
+        if not self._last_gemini_error:
+            self._last_gemini_error = "Gemini unavailable"
         llm_monitor.record_fallback_activation(
             "Google Gemini",
             "secondary" if self.nvidia_api_key else "local_fallback",
@@ -307,9 +355,10 @@ Return a valid JSON object with the following structure:
                     return parsed
 
         # 3. Final Safety Fallback: Deterministic Grounded Engine
+        self._record_all_providers_failed()
         llm_monitor.record_request_start("local_fallback")
         llm_monitor.record_request_success("local_fallback", "local-dataset-synthesizer", latency_ms=0)
-        print("[AI Advisory] Grounded deterministic fallback activated")
+        print(f"[AI Advisory] Grounded deterministic fallback activated ({self.last_failure_reason})")
         return None
 
     def _parse_advisory_json(self, raw_text: str, provider_label: str) -> Optional[Dict[str, Any]]:
@@ -459,6 +508,7 @@ Provide a direct, helpful, and professional conversational response (2 to 4 para
             if nim_text and nim_text.strip():
                 return nim_text.strip()
 
+        self._record_all_providers_failed()
         return None
 
 gemini_service = GeminiService()

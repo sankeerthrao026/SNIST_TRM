@@ -39,6 +39,10 @@ from app.services.triveda.context_bus import (
     apply_triveda_guardrail_to_reply,
     build_advisor_signal_context,
 )
+from app.services.triveda.finance_qa import (
+    answer_khata_or_lending_question,
+    is_khata_or_lending_query,
+)
 from app.services.triveda.money_trail_qa import (
     build_money_trail_answer,
     is_money_trail_query,
@@ -108,13 +112,43 @@ def _safe_build_signal_context(
         return None
 
 
+def _safe_build_finance_snapshot(
+    user_id: str,
+    query: Optional[str] = None,
+    *,
+    entries_override: Optional[List[Dict[str, Any]]] = None,
+    khata_override: Optional[Any] = None,
+) -> Optional[Dict[str, Any]]:
+    """Safely load Agent B's finance snapshot if available."""
+    try:
+        from app.services.triveda.finance_snapshot import build_user_finance_snapshot
+
+        return build_user_finance_snapshot(
+            user_id,
+            query=query,
+            entries_override=entries_override,
+            khata_override=khata_override,
+        )
+    except Exception:
+        return None
+
+
+def _get_ai_unavailable_reason() -> str:
+    reason = getattr(gemini_service, "last_failure_reason", None)
+    if isinstance(reason, str) and reason.strip():
+        return reason.strip()
+    return "AI provider unavailable"
+
+
 def _build_finance_reply_with_triveda(
     req: FinanceAdviceRequest,
     base_resp: FinanceAdviceResponse,
     signal_ctx: Optional[Dict[str, Any]],
     extra_context: Optional[str] = None,
+    snapshot: Optional[Dict[str, Any]] = None,
+    khata_fallback: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str]:
-    """Generate a conversational reply passing triveda_context into Gemini when available."""
+    """Generate a conversational reply passing only grounded snapshot + triveda context into Gemini."""
     is_te = req.language == "te"
     cat_clean = req.category
     loc_clean = req.location
@@ -124,14 +158,6 @@ def _build_finance_reply_with_triveda(
     aggs_dict = req.aggregates or {}
     monthly_rev = float(aggs_dict.get("totalIncome", 0.0))
     monthly_exp = float(aggs_dict.get("totalExpenses", 0.0))
-    if monthly_rev == 0 and monthly_exp == 0:
-        if "kirana" in cat_clean.lower():
-            monthly_rev, monthly_exp = 65000.0, 48000.0
-        elif "weave" in cat_clean.lower():
-            monthly_rev, monthly_exp = 42000.0, 24000.0
-        else:
-            monthly_rev, monthly_exp = 45700.0, 12700.0
-
     monthly_profit = monthly_rev - monthly_exp
     monthly_emi_equiv = round(req.quarterlyEmi / 3.0)
     dscr = round((monthly_profit / monthly_emi_equiv * 100.0)) / 100.0 if monthly_emi_equiv > 0 else 9.99
@@ -141,8 +167,6 @@ def _build_finance_reply_with_triveda(
     scheme_interest_rate = active_plan.scheme.interestRateAnnual
     scheme_tenure_years = active_plan.scheme.tenureYears
     wc_breakdown = base_resp.workingCapitalBreakdown
-    moratorium_advice = base_resp.seasonalMoratoriumAdvice
-    schemes = base_resp.recommendedSchemes
 
     context_dict = {
         "profile": {
@@ -161,10 +185,7 @@ def _build_finance_reply_with_triveda(
         "expenses": {
             "monthlyExpenses": monthly_exp,
             "annualExpenses": monthly_exp * 12,
-            "largestCategories": [
-                {"category": "Supplies & Inventory", "amount": round(monthly_exp * 0.5), "percentage": 50},
-                {"category": "Operations & Utilities", "amount": round(monthly_exp * 0.3), "percentage": 30},
-            ],
+            "largestCategories": [],
         },
         "loan": {
             "marginCapital": req.marginCapital,
@@ -204,42 +225,25 @@ def _build_finance_reply_with_triveda(
     intent_info = classify_query_intent(req.userQuery or "")
     calc_res = calculate_intent_metrics(context_dict, intent_info)
 
-    loan_context_for_gemini = {
-        "userName": user_name,
-        "category": cat_clean,
-        "location": loc_clean,
-        "gender": req.gender,
-        "socialCategory": req.socialCategory,
-        "monthlyRevenue": monthly_rev,
-        "monthlyExpenses": monthly_exp,
-        "monthlyProfit": monthly_profit,
-        "dscr": dscr,
-        "totalIncome": monthly_rev,
-        "totalExpenses": monthly_exp,
-        "netCashFlow": monthly_profit,
-        "topExpenseCategories": "Supplies (50%), Operations (30%)",
-        "marginCapital": req.marginCapital,
-        "loanAmount": req.loanAmount,
-        "projectCost": req.projectCost,
-        "quarterlyEmi": req.quarterlyEmi,
-        "interestRate": scheme_interest_rate,
-        "tenureYears": scheme_tenure_years,
-        "workingCapitalAmount": wc_breakdown.workingCapitalAmount,
-        "workingCapitalPercent": wc_breakdown.workingCapitalPercent,
-        "capexAmount": wc_breakdown.capexAmount,
-        "capexPercent": wc_breakdown.capexPercent,
-        "moratoriumGuidance": moratorium_advice.guidance,
-        "topSchemes": ", ".join([f"{s.name} ({s.whyRecommended})" for s in schemes[:3]]),
-        "verifiedCalculationSummary": calc_res["summary"] if not is_te else calc_res["summaryTe"],
-    }
+    # Pass ONLY compact_context_text from the backend finance snapshot to Gemini/Nemotron
+    # (no canned or hardcoded loan figures).
+    compact_snapshot_text = ""
+    if isinstance(snapshot, dict):
+        compact_snapshot_text = str(snapshot.get("compact_context_text") or "").strip()
 
-    triveda_context_text = signal_ctx.get("summary_text") if signal_ctx else None
+    loan_context_for_gemini: Dict[str, Any] = {}
+    if compact_snapshot_text:
+        loan_context_for_gemini["snapshotContext"] = compact_snapshot_text
+
+    ctx_parts: List[str] = []
+    if compact_snapshot_text:
+        ctx_parts.append(compact_snapshot_text)
+    if signal_ctx and signal_ctx.get("summary_text"):
+        ctx_parts.append(str(signal_ctx["summary_text"]))
     if extra_context:
-        triveda_context_text = (
-            f"{triveda_context_text}\n\n{extra_context}"
-            if triveda_context_text
-            else extra_context
-        )
+        ctx_parts.append(extra_context)
+    triveda_context_text = "\n\n".join(ctx_parts) if ctx_parts else None
+
     gemini_reply = gemini_service.generate_conversational_finance_reply(
         user_query=req.userQuery or "",
         loan_context=loan_context_for_gemini,
@@ -250,6 +254,9 @@ def _build_finance_reply_with_triveda(
     if gemini_reply:
         model_label = gemini_service.last_model_used or "LLM"
         return gemini_reply, f"Live AI ({model_label})"
+
+    if khata_fallback is not None:
+        return khata_fallback["reply"], "Offline rules (Khata / Lending Q&A)"
 
     fallback_reply = calc_res["summaryTe"] if is_te else calc_res["summary"]
     return fallback_reply, "Offline rules (Grounded Financial Engine)"
@@ -370,6 +377,11 @@ def advisor_chat(
         user_query=req.userQuery,
     )
 
+    finance_snapshot = _safe_build_finance_snapshot(
+        user_id=auth.user_id,
+        query=req.userQuery,
+    )
+
     money_trail_meta: Optional[Dict[str, Any]] = None
     try:
         if req.userQuery and is_money_trail_query(req.userQuery):
@@ -381,17 +393,44 @@ def advisor_chat(
     except Exception:
         money_trail_meta = None
 
+    khata_qa_meta: Optional[Dict[str, Any]] = None
+    khata_qa_offline: Optional[Dict[str, Any]] = None
+    try:
+        if req.userQuery and is_khata_or_lending_query(req.userQuery):
+            khata_qa_meta = answer_khata_or_lending_question(
+                snapshot=finance_snapshot,
+                query=req.userQuery,
+                language=req.language or "en",
+                ai_unavailable_reason=None,
+            )
+            khata_qa_offline = answer_khata_or_lending_question(
+                snapshot=finance_snapshot,
+                query=req.userQuery,
+                language=req.language or "en",
+                ai_unavailable_reason=_get_ai_unavailable_reason(),
+            )
+    except Exception:
+        khata_qa_meta = None
+        khata_qa_offline = None
+
     if req.userQuery and req.userQuery.strip() and gemini_service.is_available():
         # Avoid an unguarded LLM call inside generate_finance_advice; compute
         # deterministic advice first, then invoke Gemini with triveda_context.
         base_resp = generate_finance_advice(
             req.model_copy(update={"userQuery": None})
         ).model_copy(deep=True)
+        extra_ctx_parts: List[str] = []
+        if money_trail_meta and money_trail_meta.get("prompt_context"):
+            extra_ctx_parts.append(str(money_trail_meta["prompt_context"]))
+        if khata_qa_meta and khata_qa_meta.get("prompt_context"):
+            extra_ctx_parts.append(str(khata_qa_meta["prompt_context"]))
         reply_text, provider_used = _build_finance_reply_with_triveda(
             req=req,
             base_resp=base_resp,
             signal_ctx=signal_ctx,
-            extra_context=money_trail_meta.get("prompt_context") if money_trail_meta else None,
+            extra_context="\n\n".join(extra_ctx_parts) if extra_ctx_parts else None,
+            snapshot=finance_snapshot,
+            khata_fallback=khata_qa_offline,
         )
         base_resp.reply = reply_text
         if req.language == "te":
@@ -405,6 +444,13 @@ def advisor_chat(
         resp.reply = money_trail_meta["reply"]
         resp.replyTe = money_trail_meta["reply_te"]
         resp.providerUsed = "Offline rules (Money Trail Q&A)"
+    elif khata_qa_offline is not None:
+        resp = generate_finance_advice(
+            req.model_copy(update={"userQuery": None})
+        ).model_copy(deep=True)
+        resp.reply = khata_qa_offline["reply"]
+        resp.replyTe = khata_qa_offline["reply_te"]
+        resp.providerUsed = "Offline rules (Khata / Lending Q&A)"
     else:
         resp = generate_finance_advice(req).model_copy(deep=True)
 
