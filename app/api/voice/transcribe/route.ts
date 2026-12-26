@@ -51,16 +51,15 @@ function extractAmountInfo(transcript: string): { extracted_amount: number | nul
 }
 
 const SARVAM_KEYTERMS = [
-  // Telangana districts & towns
+  // Telangana districts (11)
   'Telangana', 'Warangal', 'Karimnagar', 'Nalgonda', 'Nizamabad', 'Khammam',
-  'Adilabad', 'Suryapet', 'Siddipet', 'Mahabubnagar', 'Medak', 'Sangareddy',
-  'Hanamkonda', 'Jangaon', 'Bhongir', 'Miryalaguda', 'Mancherial',
-  // Business, kirana, dairy & scheme terms
+  'Adilabad', 'Suryapet', 'Siddipet', 'Mahabubnagar', 'Hanamkonda',
+  // Business, kirana, dairy, money & scheme terms (22)
   'kirana', 'dairy', 'poultry', 'handloom', 'weaving', 'tailoring',
-  'flour mill', 'MUDRA', 'PMEGP', 'CGTMSE', 'SHG', 'EMI', 'subsidy',
+  'MUDRA', 'PMEGP', 'SHG', 'EMI', 'subsidy',
   'working capital', 'margin capital', 'khata', 'cooperative', 'rupees',
-  'sales', 'expense', 'profit', 'turnover', 'fertilizer', 'diesel', 'fodder',
-  // Telugu & Hindi business cues
+  'sales', 'expense', 'profit', 'fertilizer', 'diesel', 'fodder',
+  // Telugu & Hindi business/money cues (16)
   'వరంగల్', 'కరీంనగర్', 'నల్గొండ', 'కిరాణా', 'పాడి', 'కోళ్ల', 'చేనేత', 'ఖాతా', 'రూపాయలు',
   'किराना', 'डेयरी', 'मुद्रा', 'खाता', 'बिक्री', 'खर्च', 'रुपये',
 ];
