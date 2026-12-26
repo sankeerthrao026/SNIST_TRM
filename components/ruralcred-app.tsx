@@ -29,6 +29,8 @@ import {
   Award,
   Landmark,
   MapPin,
+  Store,
+  Warehouse,
   Sun,
   Moon,
   Wifi,
@@ -55,11 +57,14 @@ import { FinancialAnalyticsScreen } from './screens/FinancialAnalyticsScreen';
 import { CreditScoreScreen } from './screens/CreditScoreScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { OnboardingScreen } from './onboarding/OnboardingScreen';
+import { MarketAndMapScreen } from '@/components/screens/MarketAndMapScreen';
+import { GodownAndQualityScreen } from '@/components/screens/GodownAndQualityScreen';
 
 interface NavItem {
   id: string;
   name: string;
   nameTe: string;
+  nameHi?: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: string;
   isRisk?: boolean;
@@ -68,6 +73,7 @@ interface NavItem {
 interface NavSection {
   heading: string;
   headingTe: string;
+  headingHi?: string;
   items: NavItem[];
 }
 
@@ -100,9 +106,19 @@ const navigationSections: NavSection[] = [
   {
     heading: 'Business',
     headingTe: 'వ్యాపార వృద్ధి',
+    headingHi: 'व्यापार वृद्धि',
     items: [
-      { id: 'Business Profile', name: 'Business Profile', nameTe: 'వ్యాపార ప్రొఫైల్', icon: BriefcaseBusiness },
-      { id: 'Business Plan', name: 'Bank Business Plan', nameTe: 'బ్యాంక్ వ్యాపార ప్రణాళిక', icon: FileText },
+      { id: 'Business Profile', name: 'Business Profile', nameTe: 'వ్యాపార ప్రొఫైల్', nameHi: 'व्यवसाय प्रोफ़ाइल', icon: BriefcaseBusiness },
+      { id: 'Business Plan', name: 'Bank Business Plan', nameTe: 'బ్యాంక్ వ్యాపార ప్రణాళిక', nameHi: 'बैंक व्यवसाय योजना', icon: FileText },
+    ],
+  },
+  {
+    heading: 'Market & Supply',
+    headingTe: 'మార్కెట్ & సరఫరా',
+    headingHi: 'बाज़ार और आपूर्ति',
+    items: [
+      { id: 'market', name: 'Market & Map', nameTe: 'మార్కెట్ & మ్యాప్', nameHi: 'बाज़ार और नक्शा', icon: Store },
+      { id: 'godown', name: 'Godown & Quality', nameTe: 'గోడౌన్ & నాణ్యత', nameHi: 'गोदाम और गुणवत्ता', icon: Warehouse },
     ],
   },
   {
@@ -153,6 +169,7 @@ function Sidebar({
   const { profile, language, detectedRisks, dictionary } = useApp();
   const { user, signOut, exitDemo, isDemo } = useAuth();
   const isTe = language === 'te';
+  const isHi = language === 'hi';
 
   const initials = (profile?.name || user?.name || user?.email?.split('@')[0] || (isDemo ? 'Anita Sharma' : 'Entrepreneur'))
     .split(' ')
@@ -193,7 +210,7 @@ function Sidebar({
           {navigationSections.map((section) => (
             <div key={section.heading}>
               <p className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500">
-                {isTe ? section.headingTe : section.heading}
+                {isTe ? section.headingTe : isHi && section.headingHi ? section.headingHi : section.heading}
               </p>
               <div className="flex flex-col gap-0.5">
                 {section.items.map((item) => {
@@ -218,7 +235,9 @@ function Sidebar({
                           isActive ? 'text-primary-foreground' : 'text-slate-500 group-hover:text-slate-900 dark:text-slate-400 dark:group-hover:text-slate-100'
                         }`}
                       />
-                      <span className="flex-1 truncate">{isTe ? item.nameTe : item.name}</span>
+                      <span className="flex-1 truncate">
+                        {isTe ? item.nameTe : isHi && item.nameHi ? item.nameHi : item.name}
+                      </span>
 
                       {item.badge && (
                         <span
@@ -308,6 +327,7 @@ function MainContent({ active, setActive }: { active: string; setActive: (value:
   const { profile, language, detectedRisks, dictionary } = useApp();
   const { user, isDemo } = useAuth();
   const isTe = language === 'te';
+  const isHi = language === 'hi';
 
   const pageCopy: Record<string, { eyebrow: string; title: string; description: string }> = {
     Overview: {
@@ -392,6 +412,24 @@ function MainContent({ active, setActive }: { active: string; setActive: (value:
         ? 'నియమాధారిత ఆర్థిక రిస్కుల గుర్తింపు మరియు తగిన చర్యల ప్రణాళిక.'
         : 'Deterministic invariant rule evaluation with friendly, localized action steps.',
     },
+    market: {
+      eyebrow: isTe ? 'మార్కెట్ & సరఫరా' : isHi ? 'बाज़ार और आपूर्ति' : 'Market & Supply',
+      title: isTe ? 'మార్కెట్ & మ్యాప్' : isHi ? 'बाज़ार और नक्शा' : 'Market & Map',
+      description: isTe
+        ? 'సమీప హోల్‌సేల్ మార్కెట్లు, ధరల పోకడలు మరియు తెలంగాణ మ్యాప్.'
+        : isHi
+          ? 'आसपास के थोक बाज़ार, कीमतों के रुझान और तेलंगाना नक्शा।'
+          : 'Nearby wholesale markets, price trends, and interactive sourcing map.',
+    },
+    godown: {
+      eyebrow: isTe ? 'మార్కెట్ & సరఫరా' : isHi ? 'बाज़ार और आपूर्ति' : 'Market & Supply',
+      title: isTe ? 'గోడౌన్ & నాణ్యత' : isHi ? 'गोदाम और गुणवत्ता' : 'Godown & Quality',
+      description: isTe
+        ? 'స్టాక్ స్థాయిలు, గడువు హెచ్చరికలు మరియు సప్లయర్ నాణ్యత ట్రాకింగ్.'
+        : isHi
+          ? 'स्टॉक स्तर, समाप्ति अलर्ट और आपूर्तिकर्ता गुणवत्ता ट्रैकिंग।'
+          : 'Inventory levels, expiry alerts, and supplier quality tracking.',
+    },
     Settings: {
       eyebrow: isTe ? 'కాన్ఫిగరేషన్' : 'Configuration',
       title: isTe ? 'సెట్టింగ్‌లు & ప్రొఫైల్' : 'Settings & Preferences',
@@ -402,7 +440,7 @@ function MainContent({ active, setActive }: { active: string; setActive: (value:
   const copy = pageCopy[active] || pageCopy.Overview;
 
   return (
-    <div key={active} className="page-enter mx-auto max-w-[1440px] px-4 py-6 sm:px-8 sm:py-8">
+    <div key={active} className="page-enter mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-8 sm:py-8 overflow-x-hidden">
       {/* Page Header (Hidden on Overview because Overview has dedicated dark hero banner) */}
       {active !== 'Overview' && (
         <div className="mb-7">
@@ -428,6 +466,8 @@ function MainContent({ active, setActive }: { active: string; setActive: (value:
       {active === 'Scheme Matching' && <SchemeMatchingScreen setActive={setActive} />}
       {active === 'Credit Score' && <CreditScoreScreen setActive={setActive} />}
       {active === 'Risk Alerts' && <RiskAlertsScreen />}
+      {active === 'market' && <MarketAndMapScreen />}
+      {active === 'godown' && <GodownAndQualityScreen />}
       {active === 'Settings' && <SettingsScreen setActive={setActive} />}
     </div>
   );
@@ -455,6 +495,7 @@ function RuralCredAppInner() {
   } = useApp();
   const { user, signOut, exitDemo, isDemo } = useAuth();
   const isTe = language === 'te';
+  const isHi = language === 'hi';
   const lastHandoffIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -480,13 +521,13 @@ function RuralCredAppInner() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground lg:flex">
+    <div className="min-h-screen bg-background text-foreground lg:flex overflow-x-hidden">
       <Sidebar active={active} setActive={setActive} open={open} setOpen={setOpen} />
 
-      <main className="min-w-0 flex-1 flex flex-col lg:pl-[272px] min-h-screen">
+      <main className="min-w-0 flex-1 flex flex-col lg:pl-[272px] min-h-screen overflow-x-hidden">
         {/* Header Bar */}
 
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b bg-background/90 backdrop-blur-md px-5 sm:px-8 transition-colors">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b bg-background/90 backdrop-blur-md px-4 sm:px-8 transition-colors">
           <div className="flex items-center gap-3">
             <Button
               variant="ghost"
@@ -503,8 +544,8 @@ function RuralCredAppInner() {
                   const found = section.items.find((i) => i.id === activeId);
                   if (found) {
                     return {
-                      section: isTe ? section.headingTe : section.heading,
-                      item: isTe ? found.nameTe : found.name,
+                      section: isTe ? section.headingTe : isHi && section.headingHi ? section.headingHi : section.heading,
+                      item: isTe ? found.nameTe : isHi && found.nameHi ? found.nameHi : found.name,
                     };
                   }
                 }
@@ -581,9 +622,9 @@ function RuralCredAppInner() {
               )}
             </div>
 
-            {/* Multilingual Selector (English, Telugu) */}
+            {/* Multilingual Selector (English, Telugu, Hindi) */}
             <div className="flex items-center rounded-lg border bg-card p-0.5 text-xs font-semibold shadow-2xs">
-              {(['en', 'te'] as const).map((l) => (
+              {(['en', 'te', 'hi'] as const).map((l) => (
                 <button
                   key={l}
                   type="button"
@@ -593,9 +634,9 @@ function RuralCredAppInner() {
                       ? 'bg-primary text-primary-foreground shadow-2xs font-bold scale-100'
                       : 'text-muted-foreground hover:text-foreground hover:bg-muted/70'
                   }`}
-                  title={l === 'en' ? 'English' : 'Telugu (తెలుగు)'}
+                  title={l === 'en' ? 'English' : l === 'te' ? 'Telugu (తెలుగు)' : 'Hindi (हिन्दी)'}
                 >
-                  {l === 'en' ? 'EN' : 'తె'}
+                  {l === 'en' ? 'EN' : l === 'te' ? 'తె' : 'हि'}
                 </button>
               ))}
             </div>

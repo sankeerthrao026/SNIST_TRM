@@ -14,6 +14,7 @@ import {
 } from '@/lib/firebase/conversations';
 import { ConversationHistoryModal } from '@/components/ai/ConversationHistoryModal';
 import { ApiLimitBar } from '@/components/triveda/ApiLimitBar';
+import { ClimateEventsPanel } from '@/components/triveda/ClimateEventsPanel';
 import {
   isSpeechRecognitionSupported,
   isMediaRecordingSupported,
@@ -927,6 +928,9 @@ export function BusinessAdvisorScreen() {
 
       {/* AI & Voice Provider API Limit Bar */}
       <ApiLimitBar />
+
+      {/* Climate & Events Radar Panel */}
+      <ClimateEventsPanel />
 
       {/* Hyper-Local District, Category & Seasonality Explorer */}
       <div className="rounded-2xl border bg-card p-4 sm:p-5 shadow-xs flex flex-col gap-4">
