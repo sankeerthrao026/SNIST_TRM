@@ -125,6 +125,16 @@ Open app: `http://127.0.0.1:3000`
 
 ---
 
+## Demo Accounts
+
+When `DEMO_MODE=true` (backend) and `NEXT_PUBLIC_DEMO_MODE=true` (frontend), three local preset demo accounts are available on the login screen (no password required; keep `DEMO_MODE=false` in production):
+
+| Persona | Email | Business | Location |
+| :--- | :--- | :--- | :--- |
+| **Anita Sharma** | `anita.dairy@ruralcred.in` | Sharma Dairy Farm (Dairy Farming) | Warangal, Telangana |
+| **Ramesh Kumar** | `ramesh.kirana@ruralcred.in` | Ramesh General & Kirana Store (Kirana) | Khammam, Telangana |
+| **Lakshmi Devi** | `lakshmi.handloom@ruralcred.in` | Lakshmi Handlooms & Textiles (Handloom) | Nalgonda, Telangana |
+
 ## Quick Demo Steps
 
 1. Open `http://127.0.0.1:3000`, click **Ramesh K. Kirana** under **Demo Accounts**, and accept the consent screen.

@@ -1022,7 +1022,7 @@ export function parseSpokenTransaction(
   const saleKeywords = [
     'sale', 'sales', 'sold', 'received from customer', 'collection', 'payout',
     'cooperative', 'dairy payout', 'subsidy', 'revenue', 'income',
-    'అమ్మకం', 'అమ్మాను', 'వసూలు', 'ఆదాయం', 'సేల్స్', 'సహకార', 'సబ్సిడీ',
+    'అమ్మకం', 'అమ్మకాలు', 'అమ్మాను', 'వసూలు', 'ఆదాయం', 'సేల్స్', 'సహకార', 'సబ్సిడీ',
     'बिक्री', 'बेचा', 'कमाई', 'आमदनी', 'वसूली', 'सेल्स', 'सब्सिडी',
   ];
 
