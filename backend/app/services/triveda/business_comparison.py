@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -29,6 +30,11 @@ from app.services.triveda.money import (
 
 _MARKET_DATA_PATH = Path(__file__).resolve().parents[4] / "data" / "market-data.json"
 _ESTIMATE_LABEL = "Estimate, based on assumed figures"
+_RESERVE_ASSUMPTION_TEXT = (
+    "Assumption: keep 25% of margin capital (min ₹25,000) as emergency reserve before investing."
+)
+_MIN_EMERGENCY_RESERVE_PAISE = 2_500_000  # ₹25,000
+_EMERGENCY_RESERVE_PCT = 25
 _DATA_SOURCE_LABEL = (
     "Assumption-based reference catalog grounded in data/market-data.json & "
     "business_calculator.py (synthetic demo benchmarks; not live quotes)"
@@ -212,30 +218,149 @@ def _resolve_margin_capital_paise(profile: Dict[str, Any]) -> int:
     return paise
 
 
+def _compute_emergency_reserve(margin_capital_paise: int) -> tuple[int, int]:
+    """Return ``(emergency_reserve_paise, deployable_capital_paise)``.
+
+    Rule (explicit assumption): keep 25% of margin capital (minimum ₹25,000),
+    capped at available margin capital, as an emergency reserve before investing.
+    """
+    ensure_int_paise(margin_capital_paise, "margin_capital_paise")
+    if margin_capital_paise <= 0:
+        return 0, 0
+    emergency_reserve_paise = min(
+        margin_capital_paise,
+        max(margin_capital_paise * _EMERGENCY_RESERVE_PCT // 100, _MIN_EMERGENCY_RESERVE_PAISE),
+    )
+    deployable_capital_paise = max(0, margin_capital_paise - emergency_reserve_paise)
+    return emergency_reserve_paise, deployable_capital_paise
+
+
+def _read_actual_earnings_from_ledger(
+    user_id: Optional[str],
+    actual_monthly_net_paise: Optional[int],
+    existing_business_label: str,
+) -> Dict[str, Any]:
+    """Read confirmed ledger earnings for an existing business without inventing figures."""
+    if actual_monthly_net_paise is not None:
+        ensure_int_paise(actual_monthly_net_paise, "actual_monthly_net_paise")
+        return {
+            "has_actual_earnings_data": True,
+            "actual_monthly_net_paise": actual_monthly_net_paise,
+            "actual_annual_earnings_paise": actual_monthly_net_paise * 12,
+            "actual_earnings_entry_count": None,
+            "actual_earnings_note": (
+                f"Actual current {existing_business_label} earnings annualized from provided "
+                "monthly net record (not guaranteed)."
+            ),
+        }
+
+    insufficient_note = (
+        f"Not enough confirmed ledger data to compare against actual current "
+        f"{existing_business_label} earnings."
+    )
+    if not user_id:
+        return {
+            "has_actual_earnings_data": False,
+            "actual_monthly_net_paise": None,
+            "actual_annual_earnings_paise": None,
+            "actual_earnings_entry_count": 0,
+            "actual_earnings_note": insufficient_note,
+        }
+
+    try:
+        from app.services.logbook_service import logbook_service
+
+        entries = logbook_service.get_entries(user_id)
+    except Exception:
+        return {
+            "has_actual_earnings_data": False,
+            "actual_monthly_net_paise": None,
+            "actual_annual_earnings_paise": None,
+            "actual_earnings_entry_count": 0,
+            "actual_earnings_note": insufficient_note,
+        }
+
+    confirmed = [
+        e
+        for e in entries
+        if getattr(e, "type", None) in ("income", "expense")
+        and getattr(e, "amount", None) is not None
+    ]
+    if len(confirmed) < 2:
+        return {
+            "has_actual_earnings_data": False,
+            "actual_monthly_net_paise": None,
+            "actual_annual_earnings_paise": None,
+            "actual_earnings_entry_count": len(confirmed),
+            "actual_earnings_note": insufficient_note,
+        }
+
+    net_paise = 0
+    parsed_dates: List[date] = []
+    for entry in confirmed:
+        amt_paise = rupees_to_paise(entry.amount) or 0
+        if entry.type == "income":
+            net_paise += amt_paise
+        else:
+            net_paise -= amt_paise
+        raw_date = str(getattr(entry, "date", "") or "").strip()
+        if raw_date:
+            try:
+                parsed_dates.append(date.fromisoformat(raw_date[:10]))
+            except ValueError:
+                pass
+
+    if len(parsed_dates) >= 2:
+        span_days = max(30, (max(parsed_dates) - min(parsed_dates)).days + 1)
+    else:
+        span_days = 30
+
+    monthly_net_paise = int(round((net_paise * 30) / span_days))
+    annual_earnings_paise = monthly_net_paise * 12
+
+    return {
+        "has_actual_earnings_data": True,
+        "actual_monthly_net_paise": monthly_net_paise,
+        "actual_annual_earnings_paise": annual_earnings_paise,
+        "actual_earnings_entry_count": len(confirmed),
+        "actual_earnings_note": (
+            f"Annualized from {len(confirmed)} confirmed ledger records "
+            f"({span_days}-day window; not guaranteed)."
+        ),
+    }
+
+
 def _build_margin_explanation(
     startup_cost_paise: int,
     available_margin_paise: int,
+    emergency_reserve_paise: int,
     own_money_used_paise: int,
     loan_needed_paise: int,
+    money_left_after_starting_paise: int,
 ) -> str:
     startup_str = format_paise_inr(startup_cost_paise, include_paise=False)
     avail_str = format_paise_inr(available_margin_paise, include_paise=False)
+    reserve_str = format_paise_inr(emergency_reserve_paise, include_paise=False)
     own_str = format_paise_inr(own_money_used_paise, include_paise=False)
     loan_str = format_paise_inr(loan_needed_paise, include_paise=False)
+    left_str = format_paise_inr(money_left_after_starting_paise, include_paise=False)
 
     if own_money_used_paise == 0:
         return (
-            f"No own money available ({avail_str}); full startup cost of "
-            f"{startup_str} would require a loan of {loan_str}."
+            f"No deployable own money after reserve ({avail_str} available, {reserve_str} reserve); "
+            f"full startup cost of {startup_str} would require a loan of {loan_str}. "
+            f"Money left after starting: {left_str}."
         )
     if loan_needed_paise == 0:
         return (
-            f"Uses {own_str} of your {avail_str} available margin capital to cover "
-            f"the full {startup_str} startup cost — ₹0 loan needed and ₹0/month EMI."
+            f"Uses {own_str} of your {avail_str} available margin capital (keeping {reserve_str} "
+            f"emergency reserve) to cover the full {startup_str} startup cost — ₹0 loan needed and "
+            f"₹0/month EMI. Money left after starting: {left_str}."
         )
     return (
-        f"Uses all {own_str} of your available margin capital toward the "
-        f"{startup_str} startup cost; remaining {loan_str} would need a loan."
+        f"Uses {own_str} of your {avail_str} available margin capital (keeping {reserve_str} "
+        f"emergency reserve) toward the {startup_str} startup cost; remaining {loan_str} would "
+        f"need a loan. Money left after starting: {left_str}."
     )
 
 
@@ -293,14 +418,20 @@ def _evaluate_category(
     user_skills: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     startup_cost_paise = ensure_int_paise(spec["startup_cost_paise"], "startup_cost_paise")
-    own_money_used_paise = min(startup_cost_paise, margin_capital_paise)
+    emergency_reserve_paise, deployable_capital_paise = _compute_emergency_reserve(
+        margin_capital_paise
+    )
+    own_money_used_paise = min(startup_cost_paise, deployable_capital_paise)
     loan_needed_paise = max(0, startup_cost_paise - own_money_used_paise)
     margin_used_paise = own_money_used_paise
+    money_left_after_starting_paise = margin_capital_paise - own_money_used_paise
     margin_explanation = _build_margin_explanation(
         startup_cost_paise=startup_cost_paise,
         available_margin_paise=margin_capital_paise,
+        emergency_reserve_paise=emergency_reserve_paise,
         own_money_used_paise=own_money_used_paise,
         loan_needed_paise=loan_needed_paise,
+        money_left_after_starting_paise=money_left_after_starting_paise,
     )
 
     is_existing_business = (
@@ -310,6 +441,11 @@ def _evaluate_category(
     existing_business_note: Optional[str] = (
         f"You already run {user_category_label} — shown as expansion reference, not a brand-new startup."
         if is_existing_business
+        else None
+    )
+    framing_note: Optional[str] = (
+        f"As an addition or optional side-business (not a replacement for your {user_category_label})."
+        if (existing_business_domain is not None and not is_existing_business)
         else None
     )
 
@@ -371,6 +507,7 @@ def _evaluate_category(
     score_paise = profit_y3_paise - risk_penalty - affordability_penalty
 
     assumptions = [
+        _RESERVE_ASSUMPTION_TEXT,
         f"Starter scale: {spec['scale_label']} (assumption-based reference, not a live quote).",
         (
             f"Loan EMI assumes {interest_rate_percent:.2f}% p.a. reducing balance over "
@@ -401,9 +538,13 @@ def _evaluate_category(
         "name": spec["name"],
         "scale_label": spec["scale_label"],
         "startup_cost_paise": startup_cost_paise,
+        "emergency_reserve_paise": emergency_reserve_paise,
+        "deployable_capital_paise": deployable_capital_paise,
+        "reserve_assumption": _RESERVE_ASSUMPTION_TEXT,
         "own_money_used_paise": own_money_used_paise,
         "margin_used_paise": margin_used_paise,
         "loan_needed_paise": loan_needed_paise,
+        "money_left_after_starting_paise": money_left_after_starting_paise,
         "margin_explanation": margin_explanation,
         "monthly_emi_paise": monthly_emi_paise,
         "interest_rate_annual_percent": interest_rate_percent,
@@ -416,6 +557,7 @@ def _evaluate_category(
         "is_existing_business": is_existing_business,
         "business_mode": business_mode,
         "existing_business_note": existing_business_note,
+        "framing_note": framing_note,
         "estimate_label": _ESTIMATE_LABEL,
         "training_needed": training_needed,
         "training_note": training_note,
@@ -438,20 +580,55 @@ def _evaluate_category(
 def _build_recommendation_message(
     best: Dict[str, Any],
     requested: Dict[str, Any],
+    earnings_info: Optional[Dict[str, Any]] = None,
 ) -> str:
     best_y3 = format_paise_inr(best["profit_after_emi_year3_paise"], include_paise=False)
-    req_y3 = format_paise_inr(requested["profit_after_emi_year3_paise"], include_paise=False)
     best_startup = format_paise_inr(best["startup_cost_paise"], include_paise=False)
     best_emi = format_paise_inr(best["monthly_emi_paise"], include_paise=False)
+    best_left = format_paise_inr(best["money_left_after_starting_paise"], include_paise=False)
+
+    if requested.get("is_existing_business"):
+        if earnings_info and earnings_info.get("has_actual_earnings_data"):
+            actual_annual_str = format_paise_inr(
+                earnings_info["actual_annual_earnings_paise"],
+                include_paise=False,
+            )
+            return (
+                f"As an addition or optional side-business (not a replacement for your "
+                f"{requested['name']}), {best['name']} shows estimated Year-3 profit after EMI "
+                f"of {best_y3}/year (startup {best_startup}, EMI {best_emi}/mo, money left "
+                f"{best_left}, {best['risk_level']} risk) compared with your actual current "
+                f"{requested['name']} earnings of {actual_annual_str}/year "
+                f"({earnings_info['actual_earnings_note']}). "
+                f"These alternative projections are assumption-based and not guaranteed."
+            )
+        insufficient_msg = (
+            earnings_info.get("actual_earnings_note")
+            if earnings_info and earnings_info.get("actual_earnings_note")
+            else (
+                f"Not enough confirmed ledger data to compare against actual current "
+                f"{requested['name']} earnings."
+            )
+        )
+        return (
+            f"As an addition or optional side-business (not a replacement for your "
+            f"{requested['name']}), {best['name']} shows estimated Year-3 profit after EMI "
+            f"of {best_y3}/year (startup {best_startup}, EMI {best_emi}/mo, money left "
+            f"{best_left}, {best['risk_level']} risk). {insufficient_msg} "
+            f"All projections are assumption-based and not guaranteed."
+        )
+
+    req_y3 = format_paise_inr(requested["profit_after_emi_year3_paise"], include_paise=False)
     req_startup = format_paise_inr(requested["startup_cost_paise"], include_paise=False)
     req_emi = format_paise_inr(requested["monthly_emi_paise"], include_paise=False)
 
     return (
         f"Based on assumption-based reference estimates (not guaranteed), {best['name']} "
-        f"ranks ahead of {requested['name']} on risk-adjusted Year-3 profit after EMI: "
+        f"ranks ahead of {requested['name']} as an addition or optional choice on "
+        f"risk-adjusted Year-3 profit after EMI: "
         f"{best['name']} shows {best_y3}/year (startup {best_startup}, EMI {best_emi}/mo, "
-        f"{best['risk_level']} risk) vs {requested['name']} at {req_y3}/year "
-        f"(startup {req_startup}, EMI {req_emi}/mo, {requested['risk_level']} risk). "
+        f"money left {best_left}, {best['risk_level']} risk) vs {requested['name']} at "
+        f"{req_y3}/year (startup {req_startup}, EMI {req_emi}/mo, {requested['risk_level']} risk). "
         f"Actual outcomes depend on local demand, execution, and input costs."
     )
 
@@ -461,6 +638,8 @@ def compare_businesses(
     requested_category: Optional[str] = None,
     cash_flow_monthly_paise: int = 0,
     top_k: int = 3,
+    user_id: Optional[str] = None,
+    actual_monthly_net_paise: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Deterministically compare rural business options in strict integer paise.
 
@@ -476,6 +655,12 @@ def compare_businesses(
         Optional available monthly cash flow in strict integer paise (default ``0``).
     top_k:
         Number of top options to return (clamped to 2..3).
+    user_id:
+        Optional authenticated user ID used to read confirmed ledger entries
+        when comparing against an existing business.
+    actual_monthly_net_paise:
+        Optional explicit actual monthly net earnings in strict integer paise
+        for an existing business.
     """
     prof = profile or {}
     ensure_int_paise(cash_flow_monthly_paise, "cash_flow_monthly_paise")
@@ -484,6 +669,9 @@ def compare_businesses(
 
     clamped_k = max(2, min(3, int(top_k)))
     margin_capital_paise = _resolve_margin_capital_paise(prof)
+    emergency_reserve_paise, deployable_capital_paise = _compute_emergency_reserve(
+        margin_capital_paise
+    )
     has_active_loan = bool(prof.get("hasActiveLoan", prof.get("has_active_loan", False)))
     location = str(prof.get("location") or "").strip()
     interest_rate_percent = _resolve_interest_rate_percent(prof)
@@ -544,6 +732,15 @@ def compare_businesses(
     if requested_domain:
         requested_option = next((item for item in ranked if item["domain"] == requested_domain), None)
 
+    is_existing_requested = bool(requested_option and requested_option.get("is_existing_business"))
+    earnings_info: Optional[Dict[str, Any]] = None
+    if is_existing_requested:
+        earnings_info = _read_actual_earnings_from_ledger(
+            user_id=user_id,
+            actual_monthly_net_paise=actual_monthly_net_paise,
+            existing_business_label=requested_option["name"],
+        )
+
     best_option = top_options[0]
     alternative_beats_choice = False
     recommendation_message: Optional[str] = None
@@ -552,7 +749,11 @@ def compare_businesses(
     if requested_option is not None and best_option["domain"] != requested_option["domain"]:
         if best_option["score_paise"] > requested_option["score_paise"]:
             alternative_beats_choice = True
-            recommendation_message = _build_recommendation_message(best_option, requested_option)
+            recommendation_message = _build_recommendation_message(
+                best_option,
+                requested_option,
+                earnings_info=earnings_info,
+            )
             follow_up_question = "Should I make a plan for this?"
 
     return {
@@ -562,6 +763,25 @@ def compare_businesses(
         "recommendation_message": recommendation_message,
         "follow_up_question": follow_up_question,
         "margin_capital_paise": margin_capital_paise,
+        "emergency_reserve_paise": emergency_reserve_paise,
+        "deployable_capital_paise": deployable_capital_paise,
+        "reserve_assumption": _RESERVE_ASSUMPTION_TEXT,
+        "is_existing_business": is_existing_requested,
+        "has_actual_earnings_data": (
+            earnings_info["has_actual_earnings_data"] if earnings_info is not None else False
+        ),
+        "actual_monthly_net_paise": (
+            earnings_info["actual_monthly_net_paise"] if earnings_info is not None else None
+        ),
+        "actual_annual_earnings_paise": (
+            earnings_info["actual_annual_earnings_paise"] if earnings_info is not None else None
+        ),
+        "actual_earnings_entry_count": (
+            earnings_info["actual_earnings_entry_count"] if earnings_info is not None else None
+        ),
+        "actual_earnings_note": (
+            earnings_info["actual_earnings_note"] if earnings_info is not None else None
+        ),
         "has_active_loan": has_active_loan,
         "cash_flow_monthly_paise": cash_flow_monthly_paise,
         "assumed_interest_rate_percent": interest_rate_percent,

@@ -266,6 +266,7 @@ def post_business_compare(
             requested_category=requested,
             cash_flow_monthly_paise=payload.cash_flow_monthly_paise,
             top_k=payload.top_k,
+            user_id=auth.user_id,
         )
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -94,12 +94,20 @@ def test_anita_dairy_comparison_deterministic_math():
         _assert_strict_int(opt["profit_after_emi_year3_paise"], "profit_after_emi_year3_paise")
         _assert_strict_int(opt["profit_after_emi_year5_paise"], "profit_after_emi_year5_paise")
 
-        # Loan needed = max(0, startup - own_money_used)
-        expected_own = min(opt["startup_cost_paise"], 5_000_000)
+        # Emergency reserve math (25% of margin capital, min ₹25,000, capped at margin)
+        expected_reserve = min(5_000_000, max(5_000_000 * 25 // 100, 2_500_000))
+        expected_deployable = 5_000_000 - expected_reserve
+        expected_own = min(opt["startup_cost_paise"], expected_deployable)
         expected_loan = max(0, opt["startup_cost_paise"] - expected_own)
+        expected_left = 5_000_000 - expected_own
+        assert opt["emergency_reserve_paise"] == expected_reserve
+        assert opt["deployable_capital_paise"] == expected_deployable
         assert opt["own_money_used_paise"] == expected_own
         assert opt["margin_used_paise"] == expected_own
         assert opt["loan_needed_paise"] == expected_loan
+        assert opt["money_left_after_starting_paise"] == expected_left
+        assert opt["money_left_after_starting_paise"] >= opt["emergency_reserve_paise"]
+        assert "25%" in opt["reserve_assumption"]
         assert opt["margin_explanation"]
         assert opt["estimate_label"] == "Estimate, based on assumed figures"
 
@@ -215,26 +223,49 @@ def test_anita_demo_margin_150k_existing_business_and_honest_labels():
     )
 
     assert result["margin_capital_paise"] == 15_000_000
+    assert result["emergency_reserve_paise"] == 3_750_000
+    assert result["deployable_capital_paise"] == 11_250_000
+    assert "25%" in result["reserve_assumption"]
 
     dairy = result["requested_option"]
     assert dairy is not None
     assert dairy["domain"] == "dairy_farming"
     assert dairy["startup_cost_paise"] == 15_000_000
-    assert dairy["own_money_used_paise"] == 15_000_000
-    assert dairy["margin_used_paise"] == 15_000_000
-    assert dairy["loan_needed_paise"] == 0
-    assert dairy["monthly_emi_paise"] == 0
-    assert "₹0 loan needed" in dairy["margin_explanation"]
+    assert dairy["own_money_used_paise"] == 11_250_000
+    assert dairy["margin_used_paise"] == 11_250_000
+    assert dairy["loan_needed_paise"] == 3_750_000
+    assert dairy["money_left_after_starting_paise"] == 3_750_000
+    assert dairy["emergency_reserve_paise"] == 3_750_000
+    assert dairy["deployable_capital_paise"] == 11_250_000
+    emi_info = calculate_reducing_emi(
+        principal=37_500.0,
+        annual_rate_percent=DEFAULT_INTEREST_RATE_FEMALE_PERCENT,
+        tenure_months=DEFAULT_TENURE_MONTHS,
+        moratorium_months=0,
+    )
+    assert dairy["monthly_emi_paise"] == int(round(emi_info["monthlyEmi"])) * 100
+    assert "₹37,500" in dairy["margin_explanation"]
+    assert "₹1,12,500" in dairy["margin_explanation"]
     assert dairy["is_existing_business"] is True
     assert dairy["business_mode"] == "expansion"
     assert dairy["existing_business_note"] is not None
     assert "already run Dairy Farming" in dairy["existing_business_note"]
     assert dairy["training_needed"] is False
 
+    # No user_id / <2 ledger entries -> honest insufficient-data note (never invented!)
+    assert result["has_actual_earnings_data"] is False
+    assert result["actual_annual_earnings_paise"] is None
+    assert "Not enough confirmed ledger data" in (result["actual_earnings_note"] or "")
+
+    # Addition / option framing wording
+    rec = (result["recommendation_message"] or "").lower()
+    assert "addition or optional" in rec
+
     all_options = list(result["top_options"]) + [dairy]
     for opt in all_options:
         assert opt["estimate_label"] == "Estimate, based on assumed figures"
         assert opt["margin_explanation"]
+        assert opt["money_left_after_starting_paise"] >= opt["emergency_reserve_paise"]
         assert isinstance(opt["training_needed"], bool)
         assert opt["training_note"]
 
@@ -247,6 +278,7 @@ def test_anita_demo_margin_150k_existing_business_and_honest_labels():
     assert tailoring["business_mode"] == "new_startup"
     assert tailoring["training_needed"] is True
     assert "Dairy Farming" in tailoring["training_note"]
+    assert "addition or optional" in (tailoring["framing_note"] or "").lower()
 
 
 def test_anita_margin_50k_exact_own_money_and_loan():
@@ -257,7 +289,57 @@ def test_anita_margin_50k_exact_own_money_and_loan():
     )
     dairy = result["requested_option"]
     assert dairy is not None
-    assert dairy["own_money_used_paise"] == 5_000_000
-    assert dairy["loan_needed_paise"] == 10_000_000
-    assert "₹50,000" in dairy["margin_explanation"]
-    assert "₹1,00,000" in dairy["margin_explanation"]
+    # Reserve rule: max(25% of ₹50,000 = ₹12,500, min ₹25,000) = ₹25,000
+    assert dairy["emergency_reserve_paise"] == 2_500_000
+    assert dairy["deployable_capital_paise"] == 2_500_000
+    assert dairy["own_money_used_paise"] == 2_500_000
+    assert dairy["loan_needed_paise"] == 12_500_000
+    assert dairy["money_left_after_starting_paise"] == 2_500_000
+    assert "₹25,000" in dairy["margin_explanation"]
+    assert "₹1,25,000" in dairy["margin_explanation"]
+
+
+def test_existing_dairy_actual_earnings_comparison_and_insufficient_data(monkeypatch):
+    from types import SimpleNamespace
+    from app.services.logbook_service import logbook_service
+
+    # Sufficient confirmed ledger entries (>= 2)
+    def fake_entries(_user_id: str):
+        return [
+            SimpleNamespace(type="income", amount=15000.0, date="2026-11-01"),
+            SimpleNamespace(type="expense", amount=5000.0, date="2026-11-15"),
+            SimpleNamespace(type="income", amount=12000.0, date="2026-11-30"),
+        ]
+
+    monkeypatch.setattr(logbook_service, "get_entries", fake_entries)
+    with_data = compare_businesses(
+        profile=ANITA_DEMO_PROFILE,
+        requested_category="best plan to start a dairy farm",
+        user_id="anita-test-user",
+    )
+    assert with_data["is_existing_business"] is True
+    assert with_data["has_actual_earnings_data"] is True
+    # (15000 - 5000 + 12000) = 22000 over 30-day window -> 22000/mo -> 264000/yr
+    assert with_data["actual_monthly_net_paise"] == 2_200_000
+    assert with_data["actual_annual_earnings_paise"] == 26_400_000
+    assert with_data["actual_earnings_entry_count"] == 3
+    rec = (with_data["recommendation_message"] or "").lower()
+    assert "addition or optional" in rec
+    assert "₹2,64,000" in (with_data["recommendation_message"] or "")
+    assert "to replace" not in rec
+
+    # Insufficient confirmed ledger entries (< 2)
+    monkeypatch.setattr(
+        logbook_service,
+        "get_entries",
+        lambda _uid: [SimpleNamespace(type="income", amount=5000.0, date="2026-11-01")],
+    )
+    insufficient = compare_businesses(
+        profile=ANITA_DEMO_PROFILE,
+        requested_category="best plan to start a dairy farm",
+        user_id="sparse-user",
+    )
+    assert insufficient["is_existing_business"] is True
+    assert insufficient["has_actual_earnings_data"] is False
+    assert insufficient["actual_annual_earnings_paise"] is None
+    assert "Not enough confirmed ledger data" in (insufficient["actual_earnings_note"] or "")
