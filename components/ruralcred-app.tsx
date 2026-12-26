@@ -59,6 +59,7 @@ import { SettingsScreen } from './screens/SettingsScreen';
 import { OnboardingScreen } from './onboarding/OnboardingScreen';
 import { MarketAndMapScreen } from '@/components/screens/MarketAndMapScreen';
 import { GodownAndQualityScreen } from '@/components/screens/GodownAndQualityScreen';
+import { MoneyTrailScreen } from '@/components/screens/MoneyTrailScreen';
 
 interface NavItem {
   id: string;
@@ -98,6 +99,7 @@ const navigationSections: NavSection[] = [
     headingTe: 'ఆర్థిక నిర్వహణ',
     items: [
       { id: 'Digital Logbook', name: 'Digital Logbook', nameTe: 'డిజిటల్ లాగ్‌బుక్', icon: BookOpen },
+      { id: 'money-trail', name: 'Money Trail', nameTe: 'మనీ ట్రెయిల్', nameHi: 'मनी ट्रेल', icon: WalletCards },
       { id: 'Cash Flow', name: 'Cash Flow', nameTe: 'నగదు ప్రవాహం', icon: TrendingUp },
       { id: 'Financial Analytics', name: 'Financial Analytics', nameTe: 'ఆర్థిక విశ్లేషణ', icon: FileBarChart },
       { id: 'Credit Score', name: 'Financial Health / Credit', nameTe: 'ఆర్థిక ఆరోగ్యం / క్రెడిట్', icon: ShieldCheck },
@@ -370,6 +372,15 @@ function MainContent({ active, setActive }: { active: string; setActive: (value:
         ? 'నియమాధారిత ప్రాజెక్ట్ వ్యయం, రుణ అర్హత మరియు మారటోరియం గణాంకాలు.'
         : 'Transparent deterministic loan structuring, EMI calculations, and health score.',
     },
+    'money-trail': {
+      eyebrow: isTe ? 'ఆర్థిక నిర్వహణ' : isHi ? 'वित्तीय प्रबंधन' : 'Financial',
+      title: isTe ? 'మనీ ట్రెయిల్' : isHi ? 'मनी ट्रेल' : 'Money Trail',
+      description: isTe
+        ? 'నగదు, UPI, అప్పు మరియు బిల్లుల వారీగా ప్రతి రూపాయి రాకపోకలను పారదర్శకంగా ట్రాక్ చేయండి.'
+        : isHi
+          ? 'नकद, UPI, उधार और बिल के अनुसार हर रुपये की आवक और जावक को पारदर्शी ढंग से ट्रैक करें।'
+          : 'Track every rupee in and out separated honestly by cash, UPI, credit, and bills.',
+    },
     'Cash Flow': {
       eyebrow: dictionary.logbook.netCashFlow,
       title: isTe ? 'నగదు ప్రవాహ విశ్లేషణ' : 'Cash Flow Analytics',
@@ -458,6 +469,7 @@ function MainContent({ active, setActive }: { active: string; setActive: (value:
         <BusinessProfileScreen onSaved={() => setActive('Finance Advisor')} />
       )}
       {active === 'Digital Logbook' && <DigitalLogbookScreen />}
+      {active === 'money-trail' && <MoneyTrailScreen />}
       {active === 'Business Plan' && <BusinessPlanScreen />}
       {active === 'Financial Analytics' && <FinancialAnalyticsScreen setActive={setActive} />}
       {active === 'Cash Flow' && <CashFlowScreen setActive={setActive} />}

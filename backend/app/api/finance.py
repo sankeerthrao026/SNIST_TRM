@@ -39,6 +39,10 @@ from app.services.triveda.context_bus import (
     apply_triveda_guardrail_to_reply,
     build_advisor_signal_context,
 )
+from app.services.triveda.money_trail_qa import (
+    build_money_trail_answer,
+    is_money_trail_query,
+)
 
 router = APIRouter(prefix="/finance", tags=["Finance Engine"])
 
@@ -59,6 +63,7 @@ _KNOWN_SUPPLIERS = ("Sri Lakshmi Poultry",)
 class FinanceAdvisorChatResponse(FinanceAdviceResponse):
     trivedaSignals: Optional[Dict[str, Any]] = None
     trivedaGuardrail: Optional[Dict[str, Any]] = None
+    moneyTrail: Optional[Dict[str, Any]] = None
 
 
 def _extract_purchase_hint(user_query: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
@@ -107,6 +112,7 @@ def _build_finance_reply_with_triveda(
     req: FinanceAdviceRequest,
     base_resp: FinanceAdviceResponse,
     signal_ctx: Optional[Dict[str, Any]],
+    extra_context: Optional[str] = None,
 ) -> Tuple[str, str]:
     """Generate a conversational reply passing triveda_context into Gemini when available."""
     is_te = req.language == "te"
@@ -228,6 +234,12 @@ def _build_finance_reply_with_triveda(
     }
 
     triveda_context_text = signal_ctx.get("summary_text") if signal_ctx else None
+    if extra_context:
+        triveda_context_text = (
+            f"{triveda_context_text}\n\n{extra_context}"
+            if triveda_context_text
+            else extra_context
+        )
     gemini_reply = gemini_service.generate_conversational_finance_reply(
         user_query=req.userQuery or "",
         loan_context=loan_context_for_gemini,
@@ -358,6 +370,17 @@ def advisor_chat(
         user_query=req.userQuery,
     )
 
+    money_trail_meta: Optional[Dict[str, Any]] = None
+    try:
+        if req.userQuery and is_money_trail_query(req.userQuery):
+            money_trail_meta = build_money_trail_answer(
+                user_id=auth.user_id,
+                query=req.userQuery,
+                language=req.language or "en",
+            )
+    except Exception:
+        money_trail_meta = None
+
     if req.userQuery and req.userQuery.strip() and gemini_service.is_available():
         # Avoid an unguarded LLM call inside generate_finance_advice; compute
         # deterministic advice first, then invoke Gemini with triveda_context.
@@ -368,12 +391,20 @@ def advisor_chat(
             req=req,
             base_resp=base_resp,
             signal_ctx=signal_ctx,
+            extra_context=money_trail_meta.get("prompt_context") if money_trail_meta else None,
         )
         base_resp.reply = reply_text
         if req.language == "te":
             base_resp.replyTe = reply_text
         base_resp.providerUsed = provider_used
         resp = base_resp
+    elif money_trail_meta is not None:
+        resp = generate_finance_advice(
+            req.model_copy(update={"userQuery": None})
+        ).model_copy(deep=True)
+        resp.reply = money_trail_meta["reply"]
+        resp.replyTe = money_trail_meta["reply_te"]
+        resp.providerUsed = "Offline rules (Money Trail Q&A)"
     else:
         resp = generate_finance_advice(req).model_copy(deep=True)
 
@@ -415,6 +446,7 @@ def advisor_chat(
         **resp.model_dump(),
         trivedaSignals=triveda_signals_meta,
         trivedaGuardrail=triveda_guardrail_meta,
+        moneyTrail=money_trail_meta,
     )
 
 @router.post("/schemes/calculate", response_model=List[SchemeCalculationResult])
