@@ -50,6 +50,25 @@ function extractAmountInfo(transcript: string): { extracted_amount: number | nul
   return { extracted_amount: null, amount_unclear: true };
 }
 
+const SARVAM_KEYTERMS = [
+  // Telangana districts & towns
+  'Telangana', 'Warangal', 'Karimnagar', 'Nalgonda', 'Nizamabad', 'Khammam',
+  'Adilabad', 'Suryapet', 'Siddipet', 'Mahabubnagar', 'Medak', 'Sangareddy',
+  'Hanamkonda', 'Jangaon', 'Bhongir', 'Miryalaguda', 'Mancherial',
+  // Business, kirana, dairy & scheme terms
+  'kirana', 'dairy', 'poultry', 'handloom', 'weaving', 'tailoring',
+  'flour mill', 'MUDRA', 'PMEGP', 'CGTMSE', 'SHG', 'EMI', 'subsidy',
+  'working capital', 'margin capital', 'khata', 'cooperative', 'rupees',
+  'sales', 'expense', 'profit', 'turnover', 'fertilizer', 'diesel', 'fodder',
+  // Telugu & Hindi business cues
+  'వరంగల్', 'కరీంనగర్', 'నల్గొండ', 'కిరాణా', 'పాడి', 'కోళ్ల', 'చేనేత', 'ఖాతా', 'రూపాయలు',
+  'किराना', 'डेयरी', 'मुद्रा', 'खाता', 'बिक्री', 'खर्च', 'रुपये',
+];
+
+function getElevenLabsModel(): string {
+  return (process.env.ELEVENLABS_STT_MODEL || 'scribe_v2').trim() || 'scribe_v2';
+}
+
 function getLimitsMetadata() {
   const geminiConfigured = Boolean((process.env.GEMINI_API_KEY || '').trim());
   const nvidiaConfigured = Boolean((process.env.NVIDIA_API_KEY || '').trim());
@@ -76,13 +95,14 @@ async function transcribeWithBase64(
   const ext = audioExtensionFromMime(mimeType);
   const audioBlob = new Blob([audioBuffer], { type: mimeType || 'audio/webm' });
 
-  // 1. Primary: ElevenLabs STT (scribe_v1)
+  // 1. Primary: ElevenLabs STT (scribe_v2 or ELEVENLABS_STT_MODEL override)
   const elevenKey = (process.env.ELEVENLABS_API_KEY || '').trim();
+  const elevenModel = getElevenLabsModel();
   if (elevenKey) {
     try {
       const formData = new FormData();
       formData.append('file', audioBlob, `audio.${ext}`);
-      formData.append('model_id', 'scribe_v1');
+      formData.append('model_id', elevenModel);
       formData.append('language_code', lang);
 
       const res = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
@@ -102,7 +122,7 @@ async function transcribeWithBase64(
             transcript,
             structured: null,
             provider: 'elevenlabs',
-            model: 'scribe_v1',
+            model: elevenModel,
             language: lang,
             fallback: false,
             requires_confirmation: true,
@@ -116,7 +136,7 @@ async function transcribeWithBase64(
     }
   }
 
-  // 2. Fallback 1: Sarvam AI STT (saaras:v4)
+  // 2. Fallback 1: Sarvam AI STT (saaras:v4) with domain keyterms
   const sarvamKey = (process.env.SARVAM_API_KEY || '').trim();
   if (sarvamKey) {
     try {
@@ -124,6 +144,8 @@ async function transcribeWithBase64(
       formData.append('file', audioBlob, `audio.${ext}`);
       formData.append('model', 'saaras:v4');
       formData.append('language_code', sarvamLanguageCode(lang));
+      formData.append('mode', 'transcribe');
+      formData.append('keyterms', JSON.stringify(SARVAM_KEYTERMS));
 
       const res = await fetch('https://api.sarvam.ai/speech-to-text', {
         method: 'POST',
@@ -208,7 +230,7 @@ async function transcribeWithBase64(
 
 /**
  * Preview-only STT route supporting multipart/form-data and application/json.
- * Provider order: ElevenLabs (`scribe_v1`) -> Sarvam (`saaras:v4`) -> backend -> browser_text fallback.
+ * Provider order: ElevenLabs (`scribe_v2` or `ELEVENLABS_STT_MODEL`) -> Sarvam (`saaras:v4`) -> backend -> browser_text fallback.
  * Always sets `requires_confirmation: true`.
  */
 export async function POST(request: NextRequest) {

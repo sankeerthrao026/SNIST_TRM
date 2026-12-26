@@ -17,6 +17,7 @@ import {
   isMediaRecordingSupported,
   startSpeechListening,
   startAudioRecordingFallback,
+  getSpeechErrorMessage,
   parseSpokenTransactionWithFallback,
   extractCleanNote,
   SpokenTransactionResult,
@@ -61,6 +62,7 @@ export function VoiceInputModal({
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const isClosedRef = useRef(!isOpen);
   const hasWebSpeech = isSpeechRecognitionSupported();
+  const hasMediaRecorder = isMediaRecordingSupported();
 
   const dict = activeLang === 'te' ? teDict : activeLang === 'hi' ? hiDict : enDict;
   const t = dict.voice;
@@ -153,8 +155,14 @@ export function VoiceInputModal({
     setState('recording');
     startTimer();
 
-    // 1. Primary: Browser Web Speech API
-    if (hasWebSpeech) {
+    const startBrowserSpeechFallback = () => {
+      if (!isSpeechRecognitionSupported()) {
+        stopTimer();
+        setErrorMessage(getSpeechErrorMessage('unsupported', activeLang));
+        setState('error');
+        return;
+      }
+
       const listener = startSpeechListening({
         language: activeLang,
         onInterim: (interim) => {
@@ -182,33 +190,24 @@ export function VoiceInputModal({
         onError: (_code, message) => {
           if (isClosedRef.current) return;
           stopTimer();
-          // Message is already fully localized via getSpeechErrorMessage.
           setErrorMessage(message);
           setState('error');
         },
         onEnd: () => {
           if (isClosedRef.current) return;
-          // If ended without final result and still in recording state
           setState((prev) => (prev === 'recording' ? 'idle' : prev));
           stopTimer();
         },
       });
 
       activeListenerRef.current = listener;
-    } else {
-      // 2. Fallback: MediaRecorder sending audio to FastAPI / Gemini STT endpoint
-      if (!isMediaRecordingSupported()) {
-        stopTimer();
-        setErrorMessage('Neither Web Speech API nor MediaRecorder is supported in this browser environment.');
-        setState('error');
-        return;
-      }
+    };
 
+    // 1. Primary: MediaRecorder -> /api/voice/transcribe (ElevenLabs -> Sarvam AI)
+    if (isMediaRecordingSupported()) {
       try {
         const fallbackRecorder = await startAudioRecordingFallback({
           language: activeLang,
-          // If the modal closes while getUserMedia() is still pending, the
-          // fallback tears the fresh stream down instead of recording silently.
           isCancelled: () => isClosedRef.current,
           onProcessing: () => {
             if (isClosedRef.current) return;
@@ -238,19 +237,63 @@ export function VoiceInputModal({
           },
           onError: (err: any) => {
             if (isClosedRef.current) return;
+            const code = err?.code || '';
+            const msg = String(err?.message || '');
+            // Show explicit message for tiny/silent audio or denied mic permission.
+            if (code === 'no-speech' || /denied|not-allowed|permission/i.test(msg)) {
+              stopTimer();
+              setErrorMessage(code === 'no-speech' ? getSpeechErrorMessage('no-speech', activeLang) : msg);
+              setState('error');
+              return;
+            }
+            // Fall back to Browser Web Speech API when server STT is unavailable.
+            if (isSpeechRecognitionSupported()) {
+              startBrowserSpeechFallback();
+              return;
+            }
             stopTimer();
-            setErrorMessage(err?.message || 'Fallback audio recording failed.');
+            setErrorMessage(msg || 'Server voice transcription failed.');
             setState('error');
           },
         });
 
         activeListenerRef.current = fallbackRecorder;
+        return;
       } catch (err: any) {
         if (isClosedRef.current) return;
-        stopTimer();
-        setErrorMessage(err?.message || 'Failed to initialize microphone.');
-        setState('error');
+        const msg = String(err?.message || '');
+        if (/denied|not-allowed|permission/i.test(msg)) {
+          stopTimer();
+          setErrorMessage(msg);
+          setState('error');
+          return;
+        }
+        // Fall through to Web Speech API fallback
       }
+    }
+
+    // 2. Fallback: Browser Web Speech API
+    startBrowserSpeechFallback();
+  };
+
+  const handleReparseTranscript = async () => {
+    const cleaned = transcript.trim();
+    if (!cleaned) {
+      setErrorMessage(getSpeechErrorMessage('no-speech', activeLang));
+      setState('error');
+      return;
+    }
+    setErrorMessage('');
+    setState('processing');
+    try {
+      const parsed = await parseSpokenTransactionWithFallback(cleaned, activeLang);
+      if (isClosedRef.current) return;
+      setExtractedResult(parsed);
+      setState('success');
+    } catch (err: any) {
+      if (isClosedRef.current) return;
+      setErrorMessage(err?.message || 'Failed to analyze transcript.');
+      setState('error');
     }
   };
 
@@ -292,7 +335,9 @@ export function VoiceInputModal({
             <div>
               <h3 className="font-semibold text-base">{t.title}</h3>
               <p className="text-xs text-muted-foreground">
-                {hasWebSpeech
+                {hasMediaRecorder
+                  ? 'ElevenLabs / Sarvam AI • Browser Fallback'
+                  : hasWebSpeech
                   ? 'Web Speech API • Real-Time STT'
                   : 'Server-Side Voice Recognition'}
               </p>
@@ -413,15 +458,34 @@ export function VoiceInputModal({
           </div>
         </div>
 
-        {/* Live Transcript Display */}
+        {/* Editable Transcript Display */}
         {transcript && (
           <div className="mb-4 rounded-xl border bg-muted/30 p-3 text-left">
-            <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-              {t.transcriptLabel}
-            </p>
-            <p className="text-sm font-medium italic text-foreground">
-              "{transcript}"
-            </p>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label
+                htmlFor="voice-editable-transcript"
+                className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider"
+              >
+                {t.transcriptLabel}
+              </label>
+              {state !== 'recording' && state !== 'processing' && (
+                <button
+                  type="button"
+                  onClick={handleReparseTranscript}
+                  className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                >
+                  {activeLang === 'te' ? 'మళ్ళీ విశ్లేషించు' : activeLang === 'hi' ? 'फिर से विश्लेषण करें' : 'Re-parse'}
+                </button>
+              )}
+            </div>
+            <textarea
+              id="voice-editable-transcript"
+              value={transcript}
+              onChange={(e) => setTranscript(e.target.value)}
+              disabled={state === 'recording' || state === 'processing'}
+              rows={2}
+              className="w-full resize-none rounded-lg border bg-background px-2.5 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 disabled:opacity-70"
+            />
           </div>
         )}
 

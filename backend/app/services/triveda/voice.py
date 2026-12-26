@@ -29,7 +29,7 @@ DEFAULT_ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"
 
 DEFAULT_SARVAM_TTS_MODEL = "bulbul:v4-flash"
 DEFAULT_SARVAM_STT_MODEL = "saaras:v4"
-DEFAULT_SARVAM_SPEAKER = "anushka"
+DEFAULT_SARVAM_SPEAKER = "shubh_enhi_ads"
 
 ELEVENLABS_TTS_URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
 ELEVENLABS_STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
@@ -375,8 +375,8 @@ def synthesize_speech(
                     "Content-Type": "application/json",
                 },
                 json={
-                    "inputs": [clean_text],
-                    "target_language_code": sarvam_lang,
+                    "text": clean_text,
+                    "language_code": sarvam_lang,
                     "model": DEFAULT_SARVAM_TTS_MODEL,
                     "speaker": DEFAULT_SARVAM_SPEAKER,
                 },
@@ -485,6 +485,7 @@ def transcribe_audio(
                 data={
                     "model": DEFAULT_SARVAM_STT_MODEL,
                     "language_code": sarvam_lang,
+                    "mode": "transcribe",
                 },
                 timeout=timeout_s,
             )

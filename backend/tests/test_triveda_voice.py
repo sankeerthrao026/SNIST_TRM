@@ -103,7 +103,9 @@ def test_elevenlabs_tts_failure_falls_back_to_sarvam(monkeypatch: pytest.MonkeyP
     assert "elevenlabs.io" in calls[0]["url"]
     assert "sarvam.ai" in calls[1]["url"]
     assert calls[1]["json"]["model"] == DEFAULT_SARVAM_TTS_MODEL == "bulbul:v4-flash"
-    assert calls[1]["json"]["target_language_code"] == "te-IN"
+    assert calls[1]["json"]["language_code"] == "te-IN"
+    assert calls[1]["json"]["text"] == "నమస్కారం"
+    assert calls[1]["json"]["speaker"] == "shubh_enhi_ads"
     assert result["provider"] == "sarvam"
     assert result["model"] == "bulbul:v4-flash"
     assert result["fallback"] is False

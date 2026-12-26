@@ -622,6 +622,13 @@ export function OnboardingScreen({ onComplete }: { onComplete?: () => void }) {
             </div>
           </div>
 
+          {error && (
+            <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive flex items-center gap-2">
+              <AlertCircle className="size-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
           <Button type="submit" size="lg" disabled={loading} className="w-full font-semibold mt-2 cursor-pointer">
             {loading ? (
               <span>{t.savingText}</span>

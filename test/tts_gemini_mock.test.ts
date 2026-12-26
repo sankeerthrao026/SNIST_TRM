@@ -146,8 +146,9 @@ async function runTests() {
       assert.ok(urls[1].includes('api.sarvam.ai/text-to-speech'));
       assert.equal(sarvamHeaders['api-subscription-key'], 'mock-sarvam-key');
       assert.equal(sarvamBody.model, 'bulbul:v4-flash');
-      assert.equal(sarvamBody.target_language_code, expectedSarvamLang);
-      assert.deepEqual(sarvamBody.inputs, [`Fallback ${lang}`]);
+      assert.equal(sarvamBody.language_code, expectedSarvamLang);
+      assert.equal(sarvamBody.text, `Fallback ${lang}`);
+      assert.equal(sarvamBody.speaker, 'shubh_enhi_ads');
     }
 
     // 4. All providers missing -> browser_text fallback (HTTP 200 cleanly) with limits metadata

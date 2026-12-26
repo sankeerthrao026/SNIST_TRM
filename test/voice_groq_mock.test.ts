@@ -19,7 +19,7 @@ async function runTests() {
   };
 
   try {
-    // 1. ElevenLabs STT primary (scribe_v1) for en, te, hi (JSON payload)
+    // 1. ElevenLabs STT primary (scribe_v2) for en, te, hi (JSON payload)
     for (const [lang, expectedText, expectedAmount, expectedUnclear] of [
       ['en', 'Sold milk for ₹1,250 today', 1250, false],
       ['te', 'సుమారు 500 రూపాయల పాలు అమ్మాను', 500, true],
@@ -62,7 +62,7 @@ async function runTests() {
       assert.equal(data.success, true);
       assert.equal(data.transcript, expectedText);
       assert.equal(data.provider, 'elevenlabs');
-      assert.equal(data.model, 'scribe_v1');
+      assert.equal(data.model, 'scribe_v2');
       assert.equal(data.language, lang);
       assert.equal(data.fallback, false);
       assert.equal(data.requires_confirmation, true);
@@ -72,7 +72,7 @@ async function runTests() {
       assert.equal(calls.length, 1);
       assert.equal(calls[0].url, 'https://api.elevenlabs.io/v1/speech-to-text');
       assert.equal(calls[0].apiKey, 'mock-eleven-key');
-      assert.equal(calls[0].form.get('model_id'), 'scribe_v1');
+      assert.equal(calls[0].form.get('model_id'), 'scribe_v2');
       assert.equal(calls[0].form.get('language_code'), lang);
       assert.ok(calls[0].form.get('file') instanceof Blob);
     }
@@ -104,11 +104,11 @@ async function runTests() {
     assert.equal(mpData.success, true);
     assert.equal(mpData.transcript, 'Paid Rs. 350 for feed');
     assert.equal(mpData.provider, 'elevenlabs');
-    assert.equal(mpData.model, 'scribe_v1');
+    assert.equal(mpData.model, 'scribe_v2');
     assert.equal(mpData.requires_confirmation, true);
     assert.equal(mpData.extracted_amount, 350);
     assert.equal(mpData.amount_unclear, false);
-    assert.equal(multipartForm!.get('model_id'), 'scribe_v1');
+    assert.equal(multipartForm!.get('model_id'), 'scribe_v2');
     assert.equal(multipartForm!.get('language_code'), 'te');
 
     // 3. ElevenLabs error -> falls back to Sarvam AI STT (saaras:v4)

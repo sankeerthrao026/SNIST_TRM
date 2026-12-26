@@ -4,8 +4,11 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useApp } from '@/context/AppContext';
 import {
   isSpeechRecognitionSupported,
+  isMediaRecordingSupported,
   startSpeechListening,
+  startAudioRecordingFallback,
   stopActiveSpeechRecognition,
+  getSpeechErrorMessage,
   SpeechController,
   VoiceLanguage,
 } from '@/lib/voice/speech';
@@ -32,6 +35,7 @@ export function useVoiceInput(options?: UseVoiceInputOptions) {
   const controllerRef = useRef<SpeechController | null>(null);
   const optionsRef = useRef(options);
   const statusResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isCancelledRef = useRef(false);
   optionsRef.current = options;
 
   const clearStatusResetTimer = useCallback(() => {
@@ -43,12 +47,13 @@ export function useVoiceInput(options?: UseVoiceInputOptions) {
 
   // Safe client-side check for SSR compatibility
   useEffect(() => {
-    setIsSupported(isSpeechRecognitionSupported());
+    setIsSupported(isMediaRecordingSupported() || isSpeechRecognitionSupported());
   }, []);
 
   // Safe cleanup on unmount
   useEffect(() => {
     return () => {
+      isCancelledRef.current = true;
       clearStatusResetTimer();
       if (controllerRef.current) {
         controllerRef.current.abort();
@@ -67,16 +72,17 @@ export function useVoiceInput(options?: UseVoiceInputOptions) {
     }
     setStatus((prev) => (prev === 'listening' ? 'processing' : prev));
 
-    // Safety net: never allow a stuck "processing" state if recognition.onEnd
-    // never fires after a manual stop.
+    // Safety net: never allow a stuck "processing" state if recognition/upload
+    // never fires after a manual stop (server STT timeout is 15s).
     clearStatusResetTimer();
     statusResetTimerRef.current = setTimeout(() => {
       setStatus((prev) => (prev === 'processing' ? 'idle' : prev));
       statusResetTimerRef.current = null;
-    }, 5000);
+    }, 18000);
   }, [clearStatusResetTimer]);
 
   const reset = useCallback(() => {
+    isCancelledRef.current = true;
     clearStatusResetTimer();
     if (controllerRef.current) {
       controllerRef.current.abort();
@@ -89,19 +95,9 @@ export function useVoiceInput(options?: UseVoiceInputOptions) {
     setError(null);
   }, [clearStatusResetTimer]);
 
-  const startListening = useCallback(() => {
-    clearStatusResetTimer();
-    setError(null);
-    setTranscript('');
-    setIsFinal(false);
-
+  const startBrowserSpeechFallback = useCallback(() => {
     if (!isSpeechRecognitionSupported()) {
-      const unsupportedMsg =
-        currentLanguage === 'te'
-          ? 'ఈ బ్రౌజర్‌లో వాయిస్ ఇన్‌పుట్ సపోర్ట్ లేదు. దయచేసి Chrome లేదా Edge ఉపయోగించండి.'
-          : currentLanguage === 'hi'
-          ? 'इस ब्राउज़र में वॉइस इनपुट समर्थित नहीं है। कृपया Chrome या Edge का उपयोग करें।'
-          : 'Voice input is not supported in this browser. Please use Chrome or Edge.';
+      const unsupportedMsg = getSpeechErrorMessage('unsupported', currentLanguage);
       setError(unsupportedMsg);
       setStatus('error');
       optionsRef.current?.onError?.(unsupportedMsg);
@@ -117,8 +113,10 @@ export function useVoiceInput(options?: UseVoiceInputOptions) {
         setError(null);
       },
       onResult: (text, final) => {
-        setTranscript(text);
-        setIsFinal(final);
+        if (text) {
+          setTranscript(text);
+          setIsFinal(final);
+        }
         if (final) {
           setStatus('success');
           clearStatusResetTimer();
@@ -137,9 +135,6 @@ export function useVoiceInput(options?: UseVoiceInputOptions) {
       },
       onEnd: () => {
         controllerRef.current = null;
-        // Recover to "idle" whether the session ended from "listening" (error /
-        // silence) or from a manual stop that left us in "processing" with no
-        // final result yet.
         setStatus((prev) => (prev === 'listening' || prev === 'processing' ? 'idle' : prev));
         optionsRef.current?.onEnd?.();
       },
@@ -147,6 +142,112 @@ export function useVoiceInput(options?: UseVoiceInputOptions) {
 
     controllerRef.current = controller;
   }, [currentLanguage, clearStatusResetTimer]);
+
+  const startListening = useCallback(() => {
+    isCancelledRef.current = false;
+    clearStatusResetTimer();
+    setError(null);
+    setIsFinal(false);
+
+    const hasMedia = isMediaRecordingSupported();
+    const hasWebSpeech = isSpeechRecognitionSupported();
+
+    if (!hasMedia && !hasWebSpeech) {
+      const unsupportedMsg = getSpeechErrorMessage('unsupported', currentLanguage);
+      setError(unsupportedMsg);
+      setStatus('error');
+      optionsRef.current?.onError?.(unsupportedMsg);
+      return;
+    }
+
+    // 1. Primary: MediaRecorder -> /api/voice/transcribe (ElevenLabs -> Sarvam AI)
+    if (hasMedia) {
+      setStatus('listening');
+      startAudioRecordingFallback({
+        language: currentLanguage,
+        isCancelled: () => isCancelledRef.current,
+        onProcessing: () => {
+          if (isCancelledRef.current) return;
+          setStatus('processing');
+        },
+        onResult: (text) => {
+          if (isCancelledRef.current) return;
+          controllerRef.current = null;
+          const cleaned = text.trim();
+          if (!cleaned) {
+            const msg = getSpeechErrorMessage('no-speech', currentLanguage);
+            setError(msg);
+            setStatus('error');
+            optionsRef.current?.onError?.(msg);
+            return;
+          }
+          setTranscript(cleaned);
+          setIsFinal(true);
+          setStatus('success');
+          clearStatusResetTimer();
+          statusResetTimerRef.current = setTimeout(() => {
+            setStatus('idle');
+            statusResetTimerRef.current = null;
+          }, 1500);
+          optionsRef.current?.onResult?.(cleaned, true);
+          optionsRef.current?.onEnd?.();
+        },
+        onError: (err) => {
+          if (isCancelledRef.current) return;
+          controllerRef.current = null;
+          clearStatusResetTimer();
+          const code = err?.code || '';
+          const msg = String(err?.message || '');
+          // Never fall back on permission denial or tiny/silent recording.
+          if (code === 'no-speech' || /denied|not-allowed|permission/i.test(msg)) {
+            const displayMsg = code === 'no-speech' ? getSpeechErrorMessage('no-speech', currentLanguage) : msg;
+            setError(displayMsg);
+            setStatus('error');
+            optionsRef.current?.onError?.(displayMsg);
+            return;
+          }
+          // 2. Fallback: Browser Web Speech API
+          if (isSpeechRecognitionSupported()) {
+            startBrowserSpeechFallback();
+            return;
+          }
+          const displayMsg = msg || getSpeechErrorMessage('unknown', currentLanguage);
+          setError(displayMsg);
+          setStatus('error');
+          optionsRef.current?.onError?.(displayMsg);
+        },
+      })
+        .then((controller) => {
+          if (isCancelledRef.current) {
+            controller.abort();
+            return;
+          }
+          controllerRef.current = controller;
+        })
+        .catch((err) => {
+          if (isCancelledRef.current) return;
+          controllerRef.current = null;
+          const msg = String(err?.message || '');
+          if (/denied|not-allowed|permission/i.test(msg)) {
+            setError(msg);
+            setStatus('error');
+            optionsRef.current?.onError?.(msg);
+            return;
+          }
+          if (isSpeechRecognitionSupported()) {
+            startBrowserSpeechFallback();
+            return;
+          }
+          setError(msg || getSpeechErrorMessage('unknown', currentLanguage));
+          setStatus('error');
+          optionsRef.current?.onError?.(msg || getSpeechErrorMessage('unknown', currentLanguage));
+        });
+      return;
+    }
+
+    // 2. Fallback: Browser Web Speech API
+    startBrowserSpeechFallback();
+  }, [currentLanguage, clearStatusResetTimer, startBrowserSpeechFallback]);
 
   return {
     isListening: status === 'listening',

@@ -118,10 +118,10 @@ export async function POST(req: NextRequest) {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            inputs: [text],
-            target_language_code: sarvamLanguageCode(lang),
+            text,
+            language_code: sarvamLanguageCode(lang),
             model: DEFAULT_SARVAM_TTS_MODEL,
-            speaker: 'anushka',
+            speaker: 'shubh_enhi_ads',
           }),
           signal: AbortSignal.timeout(15000),
         });

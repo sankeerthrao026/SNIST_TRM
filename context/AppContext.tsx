@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Language, getDictionary } from '@/lib/i18n';
 import {
   calculateFinancePlan,
@@ -141,6 +141,48 @@ export interface AppContextType {
   refreshBackendData: () => Promise<void>;
 }
 
+const ALLOWED_FIRESTORE_PROFILE_FIELDS = new Set<string>([
+  'name',
+  'businessName',
+  'location',
+  'category',
+  'marginCapital',
+  'hasActiveLoan',
+  'simulatingSecondLoan',
+  'isNewEnterprise',
+  'gender',
+  'socialCategory',
+  'annualFamilyIncome',
+  'hasUdyamRegistration',
+  'onboardingCompleted',
+  'id',
+  'email',
+  'language',
+  'inputMode',
+  'updatedAt',
+  'createdAt',
+]);
+
+function buildFirestoreProfilePayload(profile: UserProfile): Record<string, unknown> {
+  const sanitized: Record<string, unknown> = {
+    ...profile,
+    name: (profile.name || '').trim(),
+    businessName: (profile.businessName || '').trim(),
+    location: (profile.location || '').trim(),
+    category: (profile.category || 'Dairy Farming').trim(),
+    marginCapital: Number.isFinite(profile.marginCapital) ? Math.max(0, profile.marginCapital) : 0,
+    hasActiveLoan: Boolean(profile.hasActiveLoan),
+    simulatingSecondLoan: Boolean(profile.simulatingSecondLoan),
+    updatedAt: Date.now(),
+  };
+
+  return Object.fromEntries(
+    Object.entries(sanitized).filter(
+      ([key, value]) => ALLOWED_FIRESTORE_PROFILE_FIELDS.has(key) && value !== undefined
+    )
+  );
+}
+
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -241,6 +283,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [pendingRiskHandoff, setPendingRiskHandoff] = useState<RiskHandoffPayload | null>(null);
   const dismissRiskHandoff = useCallback(() => setPendingRiskHandoff(null), []);
 
+  // Keep refs to latest profile and user to avoid stale closures in sequential
+  // updateProfile calls and prevent spurious reloads when auth emits a new user object.
+  const profileRef = useRef<UserProfile>(profile);
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+  const isDemoAuthUser = Boolean(user?.isDemo);
+
   // Initialize and load saved state whenever user or userId changes
   const loadUserData = useCallback(async () => {
     if (typeof window !== 'undefined') {
@@ -254,14 +309,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    if (!userId || (userId === 'demo-user' && !user?.isDemo)) {
+    const currentUser = userRef.current;
+
+    if (!userId || (userId === 'demo-user' && !isDemoAuthUser)) {
       setEntries([]);
       setKhataEntries([]);
       setProfileStatus('IDLE');
       return;
     }
 
-    const isDemoUser = Boolean(user?.isDemo || userId.startsWith('demo-') || userId.startsWith('demo_'));
+    const isDemoUser = Boolean(isDemoAuthUser || userId.startsWith('demo-') || userId.startsWith('demo_'));
 
     if (isDemoUser) {
       // DEMO USER FLOW
@@ -318,8 +375,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             const rawRemote = snap.data() as UserProfile;
             const remoteProfile: UserProfile = {
               ...rawRemote,
+              name: rawRemote.name || currentUser?.name || currentUser?.email?.split('@')[0] || 'Entrepreneur',
+              businessName: rawRemote.businessName || '',
+              location: rawRemote.location || '',
+              category: rawRemote.category || 'Dairy Farming',
+              marginCapital: typeof rawRemote.marginCapital === 'number' ? rawRemote.marginCapital : 0,
+              hasActiveLoan: Boolean(rawRemote.hasActiveLoan),
+              simulatingSecondLoan: Boolean(rawRemote.simulatingSecondLoan),
               isNewEnterprise: rawRemote.isNewEnterprise ?? (rawRemote.yearsInBusiness && rawRemote.yearsInBusiness > 0 ? false : true),
             };
+            profileRef.current = remoteProfile;
             setProfile(remoteProfile);
             profileFound = true;
             setProfileStatus(
@@ -376,7 +441,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       // 3. New Authenticated User clean initialization (Only if not in error state)
       if (!profileFound) {
-        const realName = user?.name || user?.email?.split('@')[0] || 'Entrepreneur';
+        const realName = currentUser?.name || currentUser?.email?.split('@')[0] || 'Entrepreneur';
         const freshProfile: UserProfile = {
           name: realName,
           businessName: `${realName} Enterprises`,
@@ -388,6 +453,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           onboardingCompleted: false,
           isNewEnterprise: true,
         };
+        profileRef.current = freshProfile;
         setProfile(freshProfile);
 
         // If no explicit permission denied, mark as PROFILE_NOT_FOUND so onboarding renders
@@ -405,7 +471,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             const userDocRef = doc(firestoreInstance, 'users', userId);
             await setDoc(userDocRef, {
               ...freshProfile,
-              email: user?.email || '',
+              email: currentUser?.email || '',
               createdAt: Date.now(),
               updatedAt: Date.now(),
             }, { merge: true });
@@ -422,7 +488,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const loadedKhata = await fetchKhataEntries(userId);
       setKhataEntries(loadedKhata || []);
     }
-  }, [userId, user]);
+  }, [userId, isDemoAuthUser]);
 
   useEffect(() => {
     loadUserData();
@@ -432,16 +498,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await loadUserData();
   };
 
-  const updateProfile = async (updates: Partial<UserProfile>) => {
-    const isCompleted = updates.onboardingCompleted !== undefined 
-      ? updates.onboardingCompleted 
-      : Boolean((updates.location || profile.location)?.trim() && (updates.name || profile.name)?.trim() && (updates.businessName || profile.businessName)?.trim());
+  const updateProfile = useCallback(async (updates: Partial<UserProfile>) => {
+    const baseProfile = profileRef.current;
+    const mergedName = updates.name !== undefined ? updates.name : baseProfile.name;
+    const mergedBiz = updates.businessName !== undefined ? updates.businessName : baseProfile.businessName;
+    const mergedLocation = updates.location !== undefined ? updates.location : baseProfile.location;
+    const isCompleted = updates.onboardingCompleted !== undefined
+      ? updates.onboardingCompleted
+      : Boolean(mergedLocation?.trim() && mergedName?.trim() && mergedBiz?.trim());
 
     const next: UserProfile = {
-      ...profile,
+      ...baseProfile,
       ...updates,
       onboardingCompleted: isCompleted,
     };
+
+    const isDemoUser = Boolean(
+      userRef.current?.isDemo ||
+      userId.startsWith('demo-') ||
+      userId.startsWith('demo_') ||
+      userId === 'demo-user'
+    );
+
+    if (isFirebaseConfigured && firestoreInstance && userId && !isDemoUser) {
+      try {
+        const userDocRef = doc(firestoreInstance, 'users', userId);
+        const firestorePayload = buildFirestoreProfilePayload(next);
+        await setDoc(userDocRef, firestorePayload, { merge: true });
+      } catch (e: any) {
+        console.warn('Failed to save profile to Firestore:', e);
+        const isPerm =
+          e?.code === 'permission-denied' ||
+          String(e?.message).toLowerCase().includes('permission') ||
+          String(e?.message).toLowerCase().includes('insufficient');
+        const message = isPerm
+          ? 'Could not save your profile because Firestore security rules rejected the write. Please verify firestore.rules are deployed and try again.'
+          : e?.message || 'Failed to save profile to Firestore. Please try again.';
+        setProfileError(message);
+        throw new Error(message);
+      }
+    }
+
+    profileRef.current = next;
     setProfile(next);
     if (isCompleted && (next.location || '').trim()) {
       setProfileStatus('PROFILE_FOUND');
@@ -449,30 +547,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (typeof window !== 'undefined') {
-      localStorage.setItem(`ruralcred_profile_${userId}`, JSON.stringify(next));
-      localStorage.setItem(ACTIVE_PROFILE_KEY, JSON.stringify(next));
-    }
-
-    const isDemoUser = Boolean(user?.isDemo || userId.startsWith('demo-') || userId.startsWith('demo_') || userId === 'demo-user');
-    if (isFirebaseConfigured && firestoreInstance && userId && !isDemoUser) {
       try {
-        const userDocRef = doc(firestoreInstance, 'users', userId);
-        const firestorePayload = Object.fromEntries(
-          Object.entries({
-            ...next,
-            updatedAt: Date.now(),
-          }).filter(([, v]) => v !== undefined)
-        );
-        await setDoc(userDocRef, firestorePayload, { merge: true });
-      } catch (e: any) {
-        console.warn('Failed to save profile to Firestore:', e);
-        if (e?.code === 'permission-denied') {
-          setProfileStatus('PERMISSION_DENIED');
-          setProfileError('Permission denied while saving profile to Firestore.');
-        }
-      }
+        localStorage.setItem(`ruralcred_profile_${userId}`, JSON.stringify(next));
+        localStorage.setItem(ACTIVE_PROFILE_KEY, JSON.stringify(next));
+      } catch {}
     }
-  };
+  }, [userId]);
 
   const handleSetLanguage = (lang: Language) => {
     setLanguage(lang);

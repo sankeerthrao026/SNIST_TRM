@@ -65,7 +65,7 @@ export const en = {
     enterBtn: 'Complete Setup & Open Dashboard',
     savingText: 'Saving Enterprise Profile...',
     loadPresetLabel: 'Or choose a verified rural persona:',
-    evaluatorPresetTitle: '1-Click Hackathon Evaluator Profiles',
+    evaluatorPresetTitle: 'Demo Accounts',
     speakPrompt: 'Speak location and capital amount',
     presets: {
       dairy: 'Dairy Smallholder (Warangal, ₹1,00,000 Margin)',

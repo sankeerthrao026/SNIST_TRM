@@ -67,7 +67,7 @@ export const te: typeof en = {
     enterBtn: 'ప్రారంభించండి & డాష్‌బోర్డ్ తెరవండి',
     savingText: 'ఖాతా నమోదు చేస్తున్నాము...',
     loadPresetLabel: 'లేదా ఈ క్రింది ప్రొఫైల్‌లలో ఒకదాన్ని ఎంచుకోండి:',
-    evaluatorPresetTitle: '1-క్లిక్ జడ్జ్ ప్రొఫైల్స్',
+    evaluatorPresetTitle: 'డెమో ఖాతాలు',
     speakPrompt: 'వాయిస్ ద్వారా మాట్లాడి వివరాలు నింపండి',
     presets: {
       dairy: 'పాడి రైతు (వరంగల్, ₹1,00,000 పెట్టుబడి)',

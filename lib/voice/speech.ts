@@ -67,10 +67,10 @@ export function getSpeechErrorMessage(errorCode: string, language: VoiceLanguage
         : 'Microphone permission was denied. Please allow microphone access in browser settings.';
     case 'no-speech':
       return isTe
-        ? 'ఎటువంటి స్వరం గుర్తించబడలేదు. దయచేసి మళ్ళీ మాట్లాడండి.'
+        ? 'ఎటువంటి స్వరం గుర్తించబడలేదు — దయచేసి మళ్ళీ ప్రయత్నించండి.'
         : isHi
-        ? 'कोई आवाज़ नहीं पहचानी गई। कृपया पुनः बोलें।'
-        : 'No speech detected. Please try speaking again.';
+        ? 'कोई आवाज़ नहीं पहचानी गई — कृपया फिर से प्रयास करें।'
+        : 'No speech detected — please try again.';
     case 'audio-capture':
       return isTe
         ? 'మైక్రోఫోన్ కనుగొనబడలేదు. పరికరాన్ని తనిఖీ చేయండి.'
@@ -249,6 +249,45 @@ export function stopActiveSpeechRecognition() {
   }
 }
 
+const PREFERRED_AUDIO_MIME_TYPES = [
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/mp4',
+  'audio/ogg',
+] as const;
+
+export const MIN_AUDIO_BLOB_BYTES = 800;
+const RECORDING_TIMESLICE_MS = 250;
+const RECORDING_STOP_GRACE_MS = 280;
+
+export function getBestAudioMimeType(): string {
+  if (typeof window === 'undefined' || typeof (window as any).MediaRecorder === 'undefined') {
+    return '';
+  }
+  const MR = (window as any).MediaRecorder;
+  if (typeof MR.isTypeSupported !== 'function') {
+    return '';
+  }
+  for (const mime of PREFERRED_AUDIO_MIME_TYPES) {
+    try {
+      if (MR.isTypeSupported(mime)) {
+        return mime;
+      }
+    } catch {
+      // Ignore unsupported MIME query errors
+    }
+  }
+  return '';
+}
+
+function getAudioFilename(mimeType: string): string {
+  const base = (mimeType || '').split(';')[0].trim().toLowerCase();
+  if (base.includes('mp4') || base.includes('m4a')) return 'speech.m4a';
+  if (base.includes('ogg')) return 'speech.ogg';
+  if (base.includes('wav')) return 'speech.wav';
+  return 'speech.webm';
+}
+
 export async function startAudioRecordingFallback(options: {
   language: VoiceLanguage;
   onProcessing?: () => void;
@@ -265,29 +304,64 @@ export async function startAudioRecordingFallback(options: {
     throw new Error('Microphone media recording is not supported in this browser.');
   }
 
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
 
   if (options.isCancelled?.()) {
     stream.getTracks().forEach((track) => track.stop());
     throw new Error('Recording cancelled');
   }
 
-  const mediaRecorder = new MediaRecorder(stream);
+  const preferredMime = getBestAudioMimeType();
+  const mediaRecorder = preferredMime
+    ? new MediaRecorder(stream, { mimeType: preferredMime })
+    : new MediaRecorder(stream);
+  const resolvedMime = mediaRecorder.mimeType || preferredMime || 'audio/webm';
   const audioChunks: Blob[] = [];
+  let isAborted = false;
+  let stopRequested = false;
+  let graceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const stopTracks = () => {
+    stream.getTracks().forEach((track) => track.stop());
+  };
 
   mediaRecorder.ondataavailable = (event) => {
-    if (event.data.size > 0) {
+    if (event.data && event.data.size > 0) {
       audioChunks.push(event.data);
     }
   };
 
   mediaRecorder.onstop = async () => {
-    options.onProcessing?.();
-    stream.getTracks().forEach((track) => track.stop());
+    if (graceTimer) {
+      clearTimeout(graceTimer);
+      graceTimer = null;
+    }
+    stopTracks();
 
-    const audioBlob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+    if (isAborted || options.isCancelled?.()) {
+      return;
+    }
+
+    const audioBlob = new Blob(audioChunks, { type: resolvedMime });
+    if (audioBlob.size < MIN_AUDIO_BLOB_BYTES) {
+      const noSpeechErr = Object.assign(
+        new Error(getSpeechErrorMessage('no-speech', options.language)),
+        { code: 'no-speech' }
+      );
+      options.onError(noSpeechErr);
+      return;
+    }
+
+    options.onProcessing?.();
+
     const formData = new FormData();
-    formData.append('audio', audioBlob, 'speech.webm');
+    formData.append('audio', audioBlob, getAudioFilename(resolvedMime));
     formData.append('language', options.language);
 
     try {
@@ -304,7 +378,11 @@ export async function startAudioRecordingFallback(options: {
 
       const data = await response.json();
       if (data?.success === false || !data?.transcript?.trim()) {
-        throw new Error(data?.error || 'Server voice transcription returned no speech');
+        const emptyErr = Object.assign(
+          new Error(data?.error || getSpeechErrorMessage('no-speech', options.language)),
+          { code: data?.provider === 'browser_text' ? 'fallback' : 'no-speech' }
+        );
+        throw emptyErr;
       }
       options.onResult(data.transcript, data.structured);
     } catch (err) {
@@ -312,16 +390,33 @@ export async function startAudioRecordingFallback(options: {
     }
   };
 
-  mediaRecorder.start();
+  mediaRecorder.start(RECORDING_TIMESLICE_MS);
 
   return {
     stop: () => {
-      if (mediaRecorder.state !== 'inactive') {
-        mediaRecorder.stop();
+      if (isAborted || stopRequested || mediaRecorder.state === 'inactive') {
+        return;
       }
+      stopRequested = true;
+      // Short grace tail prevents clipping the final syllable.
+      graceTimer = setTimeout(() => {
+        graceTimer = null;
+        if (!isAborted && mediaRecorder.state !== 'inactive') {
+          try {
+            mediaRecorder.stop();
+          } catch {
+            stopTracks();
+          }
+        }
+      }, RECORDING_STOP_GRACE_MS);
     },
     abort: () => {
-      stream.getTracks().forEach((track) => track.stop());
+      isAborted = true;
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = null;
+      }
+      stopTracks();
       if (mediaRecorder.state !== 'inactive') {
         try {
           mediaRecorder.stop();

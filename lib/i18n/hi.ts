@@ -67,7 +67,7 @@ export const hi: typeof en = {
     enterBtn: 'सेटअप पूरा करें और डैशबोर्ड खोलें',
     savingText: 'प्रोफ़ाइल सहेजी जा रही है...',
     loadPresetLabel: 'या इनमें से कोई सत्यापित ग्रामीण प्रोफ़ाइल चुनें:',
-    evaluatorPresetTitle: '1-क्लिक मूल्यांकक प्रोफ़ाइल',
+    evaluatorPresetTitle: 'डेमो खाते',
     speakPrompt: 'माइक पर बोलकर स्थान और पूंजी दर्ज करें',
     presets: {
       dairy: 'डेयरी किसान (वारंगल, ₹1,00,000 मार्जिन पूंजी)',
