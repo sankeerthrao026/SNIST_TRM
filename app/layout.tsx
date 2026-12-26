@@ -2,6 +2,7 @@ import { Analytics } from '@vercel/analytics/next'
 import type { Metadata, Viewport } from 'next'
 import { Sora, Inter } from 'next/font/google'
 import './globals.css'
+import { ThemeScript } from '@/components/theme-script'
 
 const sora = Sora({
   subsets: ['latin'],
@@ -51,11 +52,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={`dark ${sora.variable} ${inter.variable}`} suppressHydrationWarning>
       <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('ruralcred-theme');if(t==='light'){document.documentElement.classList.remove('dark');document.documentElement.classList.add('light');}else{document.documentElement.classList.add('dark');document.documentElement.classList.remove('light');}}catch(e){}})();`,
-          }}
-        />
+        <ThemeScript />
       </head>
       <body className="antialiased font-sans bg-background text-foreground">
         {children}

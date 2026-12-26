@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ruralcred-offline-v1';
+const CACHE_NAME = 'ruralcred-offline-v2';
 
 const PRECACHE_URLS = [
   '/',
@@ -7,18 +7,6 @@ const PRECACHE_URLS = [
   '/apple-icon.png',
   '/icon-light-32x32.png',
   '/icon-dark-32x32.png',
-];
-
-const STATIC_ASSET_EXTENSIONS = [
-  '.js',
-  '.css',
-  '.png',
-  '.svg',
-  '.ico',
-  '.woff2',
-  '.jpg',
-  '.jpeg',
-  '.webp',
 ];
 
 self.addEventListener('install', (event) => {
@@ -37,7 +25,7 @@ self.addEventListener('activate', (event) => {
       .then((cacheNames) =>
         Promise.all(
           cacheNames
-            .filter((name) => name !== CACHE_NAME)
+            .filter((name) => name.startsWith('ruralcred-offline-') && name !== CACHE_NAME)
             .map((name) => caches.delete(name))
         )
       )
@@ -45,66 +33,31 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-function isStaticAssetRequest(url) {
-  if (url.pathname.startsWith('/_next/static/')) {
-    return true;
-  }
-  return STATIC_ASSET_EXTENSIONS.some((ext) => url.pathname.endsWith(ext));
-}
-
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') {
-    return;
-  }
+  if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) {
-    return;
-  }
+  if (url.origin !== self.location.origin) return;
 
-  // Let API requests go directly to the network and fail cleanly when offline
-  if (url.pathname.startsWith('/api/')) {
-    return;
-  }
+  // API requests go straight to the network and fail cleanly when offline
+  if (url.pathname.startsWith('/api/')) return;
 
-  // Navigation requests: network-first, caching 200 responses, falling back to cache or '/'
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const responseClone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(request, responseClone);
-            });
-          }
-          return response;
-        })
-        .catch(() =>
-          caches.match(request).then((cached) => cached || caches.match('/'))
-        )
-    );
-    return;
-  }
-
-  // Static assets & Next.js chunks: cache-first, caching successful network responses
-  if (isStaticAssetRequest(url)) {
-    event.respondWith(
-      caches.match(request).then((cached) => {
-        if (cached) {
-          return cached;
+  // Network first, so new code always wins. The saved copy is used only when offline.
+  event.respondWith(
+    fetch(request)
+      .then((response) => {
+        if (response && response.status === 200) {
+          const copy = response.clone();
+          event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)));
         }
-        return fetch(request).then((response) => {
-          if (response && response.status === 200) {
-            const responseClone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(request, responseClone);
-            });
-          }
-          return response;
-        });
+        return response;
       })
-    );
-  }
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        if (request.mode === 'navigate') return (await caches.match('/')) || Response.error();
+        return Response.error();
+      })
+  );
 });

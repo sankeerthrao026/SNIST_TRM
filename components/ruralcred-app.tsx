@@ -1060,11 +1060,23 @@ function RuralCredAppGate() {
 
 export function RuralCredApp() {
   useEffect(() => {
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch((err) => {
-        console.warn('Service Worker registration failed:', err);
-      });
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+
+    if (process.env.NODE_ENV !== 'production') {
+      // Development: no service worker. Remove any left over from earlier runs.
+      // Only cached app files are deleted; unsynced entries are not touched.
+      navigator.serviceWorker.getRegistrations().then((list) => list.forEach((r) => r.unregister()));
+      if ('caches' in window) {
+        caches.keys().then((names) =>
+          names.filter((n) => n.startsWith('ruralcred-offline-')).forEach((n) => caches.delete(n))
+        );
+      }
+      return;
     }
+
+    navigator.serviceWorker.register('/sw.js').catch((err) => {
+      console.warn('Service Worker registration failed:', err);
+    });
   }, []);
 
   return (
