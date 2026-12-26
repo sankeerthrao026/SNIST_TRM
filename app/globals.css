@@ -210,6 +210,15 @@
     @apply bg-background text-foreground;
     font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
   }
+
+  /* Mobile-only horizontal overflow guard (< 768px); leaves laptop/desktop untouched */
+  @media (max-width: 767px) {
+    html,
+    body {
+      overflow-x: clip;
+      max-width: 100%;
+    }
+  }
   h1, h2, h3, h4, h5, h6, .font-heading, .font-sora {
     font-family: var(--font-sora), system-ui, -apple-system, sans-serif;
   }

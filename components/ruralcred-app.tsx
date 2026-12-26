@@ -14,10 +14,12 @@ import {
   Home,
   Menu,
   MessageSquare,
+  Monitor,
   MoreHorizontal,
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   TrendingUp,
   WalletCards,
@@ -57,6 +59,11 @@ import { OnboardingScreen } from './onboarding/OnboardingScreen';
 import { MarketAndMapScreen } from '@/components/screens/MarketAndMapScreen';
 import { GodownAndQualityScreen } from '@/components/screens/GodownAndQualityScreen';
 import { MoneyTrailScreen } from '@/components/screens/MoneyTrailScreen';
+import {
+  PhonePreviewFrame,
+  useIsEmbeddedOrPhone,
+  useIsMobileView,
+} from './mobile/PhonePreviewFrame';
 
 interface NavItem {
   id: string;
@@ -104,11 +111,21 @@ function getMoreLabel(language: string): string {
   return 'More';
 }
 
-function Brand() {
+function Brand({ compactOnMobile = false }: { compactOnMobile?: boolean }) {
   return (
-    <div className="flex flex-col group cursor-pointer">
-      <p className="text-xl font-bold leading-none tracking-tight font-sora text-slate-900 dark:text-white">RuralCred</p>
-      <p className="mt-1 text-[10px] uppercase font-semibold tracking-[0.18em] text-slate-500 dark:text-slate-400">
+    <div className="flex flex-col group cursor-pointer min-w-0">
+      <p
+        className={`text-xl font-bold leading-none tracking-tight font-sora text-slate-900 dark:text-white ${
+          compactOnMobile ? 'max-md:text-[15px] max-md:truncate' : ''
+        }`}
+      >
+        RuralCred
+      </p>
+      <p
+        className={`mt-1 text-[10px] uppercase font-semibold tracking-[0.18em] text-slate-500 dark:text-slate-400 ${
+          compactOnMobile ? 'max-md:hidden' : ''
+        }`}
+      >
         Advisor
       </p>
     </div>
@@ -341,7 +358,7 @@ function MobileBottomNav({
             onClick={() => setMoreOpen(false)}
             className="absolute inset-0 bg-foreground/30 backdrop-blur-xs"
           />
-          <div className="relative z-10 max-h-[75vh] overflow-y-auto rounded-t-3xl border-t bg-card p-5 pb-24 shadow-xl">
+          <div className="relative z-10 max-h-[75vh] overflow-y-auto rounded-t-3xl border-t bg-card p-5 pb-24 max-md:pb-[calc(6rem+env(safe-area-inset-bottom))] shadow-xl">
             <div className="flex items-center justify-between mb-4 pb-3 border-b">
               <h2 className="text-base font-bold font-sora text-foreground">
                 {getMoreLabel(language)}
@@ -350,12 +367,12 @@ function MobileBottomNav({
                 type="button"
                 onClick={() => setMoreOpen(false)}
                 aria-label="Close"
-                className="grid size-9 place-items-center rounded-full bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+                className="grid size-9 max-md:min-h-[44px] max-md:min-w-[44px] place-items-center rounded-full bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
               >
                 <X className="size-4" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 max-md:grid-cols-1 gap-2.5">
               {moreNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = active === item.id;
@@ -367,23 +384,30 @@ function MobileBottomNav({
                       setActive(item.id);
                       setMoreOpen(false);
                     }}
-                    className={`relative flex items-center gap-2.5 rounded-2xl border p-3.5 text-left text-xs font-semibold min-h-12 transition-colors cursor-pointer ${
+                    className={`relative flex items-center gap-2.5 rounded-2xl border p-3.5 text-left text-xs font-semibold min-h-12 max-md:min-h-[52px] max-md:px-4 max-md:py-3 max-md:text-sm max-md:gap-3 transition-colors cursor-pointer ${
                       isActive
                         ? 'bg-primary text-primary-foreground border-primary shadow-xs'
                         : 'bg-background text-foreground border-border/80 hover:bg-muted'
                     }`}
                   >
                     <Icon
-                      className={`size-4 shrink-0 ${
+                      className={`size-4 max-md:size-5 shrink-0 ${
                         isActive ? 'text-primary-foreground' : 'text-primary'
                       }`}
                     />
-                    <span className="truncate flex-1">{getNavLabel(item, language)}</span>
+                    <span className="truncate max-md:whitespace-normal max-md:leading-snug flex-1 min-w-0">
+                      {getNavLabel(item, language)}
+                    </span>
                     {item.isRisk && detectedRisks.length > 0 && (
-                      <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white shrink-0">
                         {detectedRisks.length}
                       </span>
                     )}
+                    <ChevronRight
+                      className={`hidden max-md:block size-4 shrink-0 ${
+                        isActive ? 'text-primary-foreground/80' : 'text-muted-foreground/60'
+                      }`}
+                    />
                   </button>
                 );
               })}
@@ -395,7 +419,7 @@ function MobileBottomNav({
       {/* Fixed Phone-First Bottom Navigation Bar */}
       <nav
         aria-label="Main navigation"
-        className="fixed bottom-0 inset-x-0 z-50 lg:hidden border-t bg-card/95 backdrop-blur-md shadow-lg"
+        className="fixed bottom-0 inset-x-0 z-50 lg:hidden border-t bg-card/95 backdrop-blur-md shadow-lg max-md:pb-[env(safe-area-inset-bottom)]"
       >
         <div className="grid grid-cols-5 items-stretch">
           {primaryNavItems.map((item) => {
@@ -409,7 +433,7 @@ function MobileBottomNav({
                   setMoreOpen(false);
                   setActive(item.id);
                 }}
-                className={`flex flex-col items-center justify-center gap-1 min-h-14 px-1 py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-1 min-w-0 min-h-14 max-md:min-h-[56px] px-1 max-md:px-0.5 py-2 text-[11px] max-md:text-[10.5px] font-semibold transition-colors cursor-pointer ${
                   isActive
                     ? 'text-primary bg-primary/10'
                     : 'text-muted-foreground hover:text-foreground'
@@ -427,7 +451,7 @@ function MobileBottomNav({
             type="button"
             onClick={() => setMoreOpen(!moreOpen)}
             aria-expanded={moreOpen}
-            className={`relative flex flex-col items-center justify-center gap-1 min-h-14 px-1 py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+            className={`relative flex flex-col items-center justify-center gap-1 min-w-0 min-h-14 max-md:min-h-[56px] px-1 max-md:px-0.5 py-2 text-[11px] max-md:text-[10.5px] font-semibold transition-colors cursor-pointer ${
               moreOpen || isMoreItemActive
                 ? 'text-primary bg-primary/10'
                 : 'text-muted-foreground hover:text-foreground'
@@ -438,7 +462,7 @@ function MobileBottomNav({
               {getMoreLabel(language)}
             </span>
             {detectedRisks.length > 0 && (
-              <span className="absolute top-1.5 right-3 size-2 rounded-full bg-rose-600" />
+              <span className="absolute top-1.5 right-3 max-md:right-2.5 size-2 rounded-full bg-rose-600" />
             )}
           </button>
         </div>
@@ -609,12 +633,12 @@ function MainContent({ active, setActive }: { active: string; setActive: (value:
   const copy = pageCopy[active] || pageCopy.Overview;
 
   return (
-    <div key={active} className="page-enter mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-8 sm:py-8 overflow-x-hidden">
+    <div key={active} className="page-enter mx-auto w-full min-w-0 max-w-[1440px] px-4 py-6 sm:px-8 sm:py-8 overflow-x-hidden">
       {/* Page Header (Hidden on Overview because Overview has dedicated dark hero banner) */}
       {active !== 'Overview' && (
-        <div className="mb-7">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">{copy.eyebrow}</p>
-          <h1 className="mt-2 text-2xl sm:text-3xl font-bold font-sora tracking-tight text-foreground">{copy.title}</h1>
+        <div className="mb-7 min-w-0">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary break-words">{copy.eyebrow}</p>
+          <h1 className="mt-2 text-2xl sm:text-3xl font-bold font-sora tracking-tight text-foreground max-md:break-words">{copy.title}</h1>
           <p className="mt-1.5 max-w-2xl text-xs sm:text-sm text-muted-foreground leading-relaxed">
             {copy.description}
           </p>
@@ -647,6 +671,9 @@ function RuralCredAppInner() {
   const [active, setActive] = useState('Overview');
   const [open, setOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<'laptop' | 'phone'>('laptop');
+  const isMobileView = useIsMobileView();
+  const isEmbeddedOrPhone = useIsEmbeddedOrPhone();
   const {
     language,
     setLanguage,
@@ -680,18 +707,30 @@ function RuralCredAppInner() {
     .slice(0, 2)
     .toUpperCase() || 'E';
 
+  if (viewMode === 'phone' && !isEmbeddedOrPhone) {
+    return (
+      <PhonePreviewFrame
+        language={language}
+        onBackToLaptop={() => setViewMode('laptop')}
+      />
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-background text-foreground lg:flex overflow-x-hidden">
+    <div
+      data-mobile-view={isMobileView ? 'true' : 'false'}
+      className="min-h-screen bg-background text-foreground lg:flex overflow-x-hidden"
+    >
       <Sidebar active={active} setActive={setActive} open={open} setOpen={setOpen} />
 
-      <main className="min-w-0 flex-1 flex flex-col lg:pl-[272px] min-h-screen pb-24 lg:pb-0 overflow-x-hidden">
+      <main className="min-w-0 flex-1 flex flex-col lg:pl-[272px] min-h-screen pb-24 max-md:pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:pb-0 overflow-x-hidden">
         {/* Header Bar */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b bg-background/90 backdrop-blur-md px-4 sm:px-8 transition-colors">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 max-md:gap-1 border-b bg-background/90 backdrop-blur-md px-4 max-md:px-2 sm:px-8 transition-colors">
+          <div className="flex min-w-0 items-center gap-3 max-md:gap-1">
             <Button
               variant="ghost"
               size="icon"
-              className="lg:hidden"
+              className="lg:hidden max-md:min-h-[44px] max-md:min-w-[44px] max-md:shrink-0"
               onClick={() => setOpen(true)}
               aria-label="Open navigation"
             >
@@ -701,12 +740,12 @@ function RuralCredAppInner() {
               const found = allNavItems.find((i) => i.id === active);
               const itemLabel = found ? getNavLabel(found, language) : active;
               return (
-                <div className="hidden text-xs text-muted-foreground sm:flex items-center gap-1.5">
-                  <span className="font-semibold text-foreground/80 font-sora">RuralCred</span>
-                  <ChevronRight className="size-3 text-muted-foreground/40" />
-                  <span className="font-semibold text-primary">{itemLabel}</span>
+                <div className="hidden min-w-0 text-xs text-muted-foreground sm:flex items-center gap-1.5">
+                  <span className="font-semibold text-foreground/80 font-sora shrink-0">RuralCred</span>
+                  <ChevronRight className="size-3 shrink-0 text-muted-foreground/40" />
+                  <span className="font-semibold text-primary truncate">{itemLabel}</span>
                   {profile?.location && (
-                    <span className="hidden md:inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full bg-muted/80 text-muted-foreground font-medium border border-border/70 ml-2">
+                    <span className="hidden md:inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full bg-muted/80 text-muted-foreground font-medium border border-border/70 ml-2 shrink-0">
                       <MapPin className="size-3 text-primary" />
                       {profile.location}
                     </span>
@@ -714,12 +753,12 @@ function RuralCredAppInner() {
                 </div>
               );
             })()}
-            <div className="sm:hidden">
-              <Brand />
+            <div className="sm:hidden min-w-0 shrink-0">
+              <Brand compactOnMobile />
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 max-md:gap-0.5">
             {/* Offline / Sync Status Badge */}
             <div
               title={
@@ -782,13 +821,13 @@ function RuralCredAppInner() {
             </div>
 
             {/* Multilingual Selector (English, Telugu, Hindi) */}
-            <div className="flex items-center rounded-lg border bg-card p-0.5 text-xs font-semibold shadow-2xs">
+            <div className="flex shrink-0 items-center rounded-lg border bg-card p-0.5 text-xs font-semibold shadow-2xs">
               {(['en', 'te', 'hi'] as const).map((l) => (
                 <button
                   key={l}
                   type="button"
                   onClick={() => setLanguage(l)}
-                  className={`px-2 py-1 rounded-md text-[11px] transition-all duration-150 cursor-pointer ${
+                  className={`px-2 py-1 max-md:min-h-[40px] max-md:min-w-[32px] max-md:px-1.5 max-md:inline-flex max-md:items-center max-md:justify-center rounded-md text-[11px] transition-all duration-150 cursor-pointer ${
                     language === l
                       ? 'bg-primary text-primary-foreground shadow-2xs font-bold scale-100'
                       : 'text-muted-foreground hover:text-foreground hover:bg-muted/70'
@@ -814,7 +853,7 @@ function RuralCredAppInner() {
                     ? 'డార్క్ థీమ్‌కు మారండి'
                     : 'Switch to Dark Theme'
               }
-              className="flex items-center justify-center size-8 rounded-lg border bg-card text-muted-foreground hover:text-foreground hover:bg-muted transition-all duration-150 cursor-pointer active:scale-95 shadow-2xs"
+              className="flex items-center justify-center size-8 max-md:min-h-[44px] max-md:min-w-[44px] rounded-lg border bg-card text-muted-foreground hover:text-foreground hover:bg-muted transition-all duration-150 cursor-pointer active:scale-95 shadow-2xs"
             >
               {theme === 'dark' ? (
                 <Sun className="size-4 text-amber-400 hover:rotate-45 transition-transform duration-200" />
@@ -826,12 +865,12 @@ function RuralCredAppInner() {
             {/* Notifications / Risk Alerts Icon */}
             <button
               onClick={() => setActive('Risk Alerts')}
-              className="relative p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-all duration-150 cursor-pointer active:scale-95"
+              className="relative p-2 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-all duration-150 cursor-pointer active:scale-95"
               aria-label="Notifications"
             >
               <Bell className="size-4" />
               {detectedRisks.length > 0 && (
-                <span className="absolute top-1.5 right-1.5 flex size-2">
+                <span className="absolute top-1.5 right-1.5 max-md:top-2.5 max-md:right-2.5 flex size-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full size-2 bg-rose-600"></span>
                 </span>
@@ -841,7 +880,7 @@ function RuralCredAppInner() {
             {/* Settings Quick Access Icon */}
             <button
               onClick={() => setActive('Settings')}
-              className={`hidden sm:flex p-2 rounded-lg transition-all duration-150 cursor-pointer active:scale-95 ${
+              className={`hidden sm:flex max-md:min-h-[44px] max-md:min-w-[44px] max-md:items-center max-md:justify-center p-2 rounded-lg transition-all duration-150 cursor-pointer active:scale-95 ${
                 active === 'Settings'
                   ? 'text-primary bg-primary/10 shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground hover:bg-muted'
@@ -851,6 +890,53 @@ function RuralCredAppInner() {
             >
               <Settings className="size-4" />
             </button>
+
+            {/* Laptop / Phone Preview Toggle (hidden on real phones and inside preview iframe) */}
+            {!isEmbeddedOrPhone && (
+              <button
+                type="button"
+                onClick={() => setViewMode(viewMode === 'phone' ? 'laptop' : 'phone')}
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border bg-card text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-all duration-150 cursor-pointer active:scale-95 shadow-2xs"
+                aria-label={
+                  viewMode === 'phone'
+                    ? isTe
+                      ? 'ల్యాప్‌టాప్'
+                      : isHi
+                        ? 'लैपटॉप'
+                        : 'Laptop'
+                    : isTe
+                      ? 'ఫోన్'
+                      : isHi
+                        ? 'फ़ोन'
+                        : 'Phone'
+                }
+                title={
+                  viewMode === 'phone'
+                    ? isTe
+                      ? 'ల్యాప్‌టాప్'
+                      : isHi
+                        ? 'लैपटॉप'
+                        : 'Laptop'
+                    : isTe
+                      ? 'ఫోన్'
+                      : isHi
+                        ? 'फ़ोन'
+                        : 'Phone'
+                }
+              >
+                {viewMode === 'phone' ? (
+                  <>
+                    <Monitor className="size-3.5" />
+                    <span>{isTe ? 'ల్యాప్‌టాప్' : isHi ? 'लैपटॉप' : 'Laptop'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Smartphone className="size-3.5" />
+                    <span>{isTe ? 'ఫోన్' : isHi ? 'फ़ोन' : 'Phone'}</span>
+                  </>
+                )}
+              </button>
+            )}
 
             <div className="ml-1 hidden h-6 w-px bg-border sm:block" />
 
@@ -877,16 +963,17 @@ function RuralCredAppInner() {
               <button
                 onClick={() => exitDemo()}
                 title={isTe ? 'డెమో నుండి నిష్క్రమించండి' : 'Exit Demo'}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 transition-all duration-150 ml-1 border border-amber-500/20 shadow-2xs cursor-pointer active:scale-[0.98]"
+                aria-label={isTe ? 'డెమో ముగించు' : isHi ? 'डेमो बंद' : 'Exit Demo'}
+                className="flex items-center gap-1 px-2.5 py-1.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:justify-center max-md:ml-0 max-md:px-2 rounded-lg text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 transition-all duration-150 ml-1 border border-amber-500/20 shadow-2xs cursor-pointer active:scale-[0.98]"
               >
-                <LogOut className="size-3.5" />
+                <LogOut className="size-3.5 max-md:size-4" />
                 <span className="hidden sm:inline">{isTe ? 'డెమో ముగించు' : isHi ? 'डेमो बंद' : 'Exit Demo'}</span>
               </button>
             ) : (
               <button
                 onClick={() => signOut()}
                 title={isTe ? 'లాగ్ అవుట్' : 'Sign Out'}
-                className="p-2 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-all duration-150 ml-1 cursor-pointer active:scale-95"
+                className="p-2 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center max-md:ml-0 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-all duration-150 ml-1 cursor-pointer active:scale-95"
                 aria-label="Sign Out"
               >
                 <LogOut className="size-4" />
@@ -901,14 +988,14 @@ function RuralCredAppInner() {
             role="alert"
             className="mx-4 mt-4 sm:mx-8 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
           >
-            <div className="flex items-start gap-2.5">
+            <div className="flex min-w-0 items-start gap-2.5">
               <ShieldAlert className="size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold text-amber-900 dark:text-amber-200">
+              <div className="min-w-0">
+                <p className="font-bold text-amber-900 dark:text-amber-200 break-words">
                   {isTe ? 'రిస్క్ హెచ్చరిక: ' : isHi ? 'जोखिम अलर्ट: ' : 'Risk Alert: '}
                   {isTe ? pendingRiskHandoff.titleTe : pendingRiskHandoff.title}
                 </p>
-                <p className="text-amber-800/90 dark:text-amber-300/90 mt-0.5">
+                <p className="text-amber-800/90 dark:text-amber-300/90 mt-0.5 break-words">
                   {isTe ? pendingRiskHandoff.causeTe : pendingRiskHandoff.cause}
                 </p>
               </div>

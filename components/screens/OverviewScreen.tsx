@@ -8,6 +8,8 @@ import { calculateFinancialHealthScore } from '@/lib/finance/engine';
 import { computeOverviewTimeframeSummary, OverviewTimeframe, parseEntryTimestamp } from '@/lib/finance/metrics';
 import { AnimatedNumber } from '@/components/ui/animated-number';
 import { TrivedaDecisionCard } from '@/components/triveda/TrivedaDecisionCard';
+import { useIsMobileView } from '@/components/mobile/PhonePreviewFrame';
+import { VoiceFirstMobileHome } from '@/components/mobile/VoiceFirstMobileHome';
 import {
   ArrowUpRight,
   ArrowDownRight,
@@ -68,6 +70,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
   } = useApp();
 
   const { user, isDemo } = useAuth();
+  const isMobileView = useIsMobileView();
   const isTe = language === 'te';
   const isHi = language === 'hi';
   const tr = (en: string, te: string, hi: string) => (isTe ? te : isHi ? hi : en);
@@ -184,6 +187,10 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
   }, [entries]);
 
   const activeChartData = chartDatasets[timeframe];
+
+  if (isMobileView) {
+    return <VoiceFirstMobileHome setActive={setActive} />;
+  }
 
   return (
     <div className="flex flex-col gap-6">
