@@ -178,9 +178,202 @@ const VERDICT_META: Record<
   },
 };
 
+const CARD_COPY = {
+  en: {
+    titleAlerts: 'TriVeda Cash-Safety Decision Gate',
+    titleOverview: 'Cash-Safety Check',
+    subtitle: 'Exact paise reconciliation • Expected ledger net:',
+    telemetryOffline: 'telemetry offline',
+    countedCash: 'Counted Drawer Cash (₹)',
+    countedCashPh: 'e.g. 5000',
+    billDue: 'Bill Due (₹)',
+    billDuePh: 'e.g. 6000',
+    priorPayment: 'Possible Prior Payment (₹)',
+    priorPaymentPh: 'e.g. 2000',
+    optional: '(optional)',
+    runCheck: 'Run Cash-Safety Check',
+    checking: 'Checking...',
+    validCounted: 'Enter a valid non-negative rupee amount for Counted Drawer Cash.',
+    validBill: 'Enter a valid non-negative rupee amount for Bill Due.',
+    validPrior: 'Enter a valid non-negative rupee amount for Possible Prior Payment.',
+    priorExceedsBill: 'Possible Prior Payment cannot exceed Bill Due.',
+    backendOffline:
+      'TriVeda decision backend is currently offline. Your existing screen data remains intact; try again when the server is running.',
+    diff: 'Diff:',
+    bothBranchesOpen: 'Both branches kept open',
+    worstCaseBalance: 'Worst-case balance',
+    singleQuestionTitle: 'Single Decision-Changing Question',
+    yesPaid: 'Yes, Paid',
+    noNotPaid: 'No, Not Paid',
+    unsureKeepBoth: 'Unsure (Keep Both Open)',
+    stopReading: 'Stop reading',
+    readAloud: 'Read question aloud',
+    rankedActions: 'Ranked Feasible Actions',
+    worstShortage: 'Worst shortage:',
+    abstainDeferred: 'Action recommendations are deferred while verdict is ABSTAIN.',
+    draftTitle: 'Draft Evidence Confirmation',
+    neverAutoCommits: '(never auto-commits)',
+    amountLabel: 'Amount (₹)',
+    amountPh: 'e.g. 1250',
+    dateLabel: 'Date',
+    counterpartyLabel: 'Counterparty',
+    counterpartyPh: 'Supplier / Customer',
+    entryTypeLabel: 'Entry Type',
+    validateDraft: 'Validate Draft',
+    validating: 'Validating...',
+    confirmSave: 'Confirm & Save',
+    saving: 'Saving...',
+    duplicateWarning: 'Duplicate warning: matching record already exists in drafts or confirmed ledger.',
+    blockingFlags: 'Blocking flags:',
+    confirmedReplay: 'Already confirmed earlier (duplicate suppressed).',
+    confirmedSaved: 'Confirmed and saved to ledger.',
+    evidenceOfflineDraft: 'Evidence backend is offline. Draft was not saved.',
+    evidenceOfflineConfirm: 'Evidence backend is offline. Nothing was committed.',
+    clarifyOffline: 'Unable to reach backend to record clarification. No assumption was made.',
+    verdicts: {
+      WARN: 'WARN',
+      ASK: 'ASK',
+      INFORM: 'INFORM',
+      ABSTAIN: 'ABSTAIN',
+    },
+    reconcileStatus: {
+      MATCHED: 'MATCHED',
+      UNEXPLAINED_MISMATCH: 'UNEXPLAINED_MISMATCH',
+      RECOUNT_REQUIRED: 'RECOUNT_REQUIRED',
+    } as Record<string, string>,
+  },
+  te: {
+    titleAlerts: 'త్రివేద నగదు-భద్రత నిర్ణయ ద్వారం',
+    titleOverview: 'నగదు-భద్రత తనిఖీ',
+    subtitle: 'ఖచ్చితమైన పైసా సరిపోలిక • అంచనా లెడ్జర్ నికర మొత్తం:',
+    telemetryOffline: 'టెలిమెట్రీ ఆఫ్‌లైన్',
+    countedCash: 'లెక్కించిన డ్రాయర్ నగదు (₹)',
+    countedCashPh: 'ఉదా. 5000',
+    billDue: 'చెల్లించాల్సిన బిల్లు (₹)',
+    billDuePh: 'ఉదా. 6000',
+    priorPayment: 'ముందుగా చెల్లించి ఉండవచ్చా? (₹)',
+    priorPaymentPh: 'ఉదా. 2000',
+    optional: '(ఐచ్ఛికం)',
+    runCheck: 'నగదు-భద్రత తనిఖీ చేయండి',
+    checking: 'తనిఖీ జరుగుతోంది...',
+    validCounted: 'లెక్కించిన డ్రాయర్ నగదుకు సరైన మొత్తాన్ని నమోదు చేయండి.',
+    validBill: 'చెల్లించాల్సిన బిల్లుకు సరైన మొత్తాన్ని నమోదు చేయండి.',
+    validPrior: 'ముందు చెల్లింపుకు సరైన మొత్తాన్ని నమోదు చేయండి.',
+    priorExceedsBill: 'ముందు చెల్లింపు బిల్లు మొత్తాన్ని మించకూడదు.',
+    backendOffline:
+      'త్రివేద బ్యాకెండ్ ప్రస్తుతం ఆఫ్‌లైన్‌లో ఉంది. మీ స్క్రీన్ డేటా సురక్షితంగా ఉంది; సర్వర్ అందుబాటులోకి వచ్చాక మళ్ళీ ప్రయత్నించండి.',
+    diff: 'తేడా:',
+    bothBranchesOpen: 'రెండు అవకాశాలు తెరిచి ఉంచబడ్డాయి',
+    worstCaseBalance: 'కనీస (రిస్క్) నిల్వ',
+    singleQuestionTitle: 'నిర్ణయాన్ని మార్చే ముఖ్య ప్రశ్న',
+    yesPaid: 'అవును, చెల్లించాము',
+    noNotPaid: 'కాదు, చెల్లించలేదు',
+    unsureKeepBoth: 'తెలియదు (రెండూ ఉంచండి)',
+    stopReading: 'చదవడం ఆపండి',
+    readAloud: 'ప్రశ్నను బిగ్గరగా చదవండి',
+    rankedActions: 'అనుకూల చర్యల క్రమం',
+    worstShortage: 'అత్యధిక లోటు:',
+    abstainDeferred: 'తీర్పు ABSTAIN గా ఉన్నందున చర్యల సిఫార్సులు నిలిపివేయబడ్డాయి.',
+    draftTitle: 'డ్రాఫ్ట్ ఆధార నిర్ధారణ',
+    neverAutoCommits: '(స్వయంగా సేవ్ కాదు)',
+    amountLabel: 'మొత్తం (₹)',
+    amountPh: 'ఉదా. 1250',
+    dateLabel: 'తేదీ',
+    counterpartyLabel: 'వ్యాపారి / కస్టమర్',
+    counterpartyPh: 'సరఫరాదారు / కస్టమర్',
+    entryTypeLabel: 'ఎంట్రీ రకం',
+    validateDraft: 'డ్రాఫ్ట్ తనిఖీ చేయండి',
+    validating: 'తనిఖీ అవుతోంది...',
+    confirmSave: 'నిర్ధారించి సేవ్ చేయండి',
+    saving: 'సేవ్ అవుతోంది...',
+    duplicateWarning: 'నకిలీ హెచ్చరిక: ఇదే రికార్డ్ ఇప్పటికే డ్రాఫ్ట్ లేదా లెడ్జర్‌లో ఉంది.',
+    blockingFlags: 'అడ్డుకునే సూచనలు:',
+    confirmedReplay: 'ఇప్పటికే నిర్ధారించబడింది (నకిలీ నిరోధించబడింది).',
+    confirmedSaved: 'నిర్ధారించి లెడ్జర్‌లో సేవ్ చేయబడింది.',
+    evidenceOfflineDraft: 'ఆధారాల బ్యాకెండ్ ఆఫ్‌లైన్‌లో ఉంది. డ్రాఫ్ట్ సేవ్ కాలేదు.',
+    evidenceOfflineConfirm: 'ఆధారాల బ్యాకెండ్ ఆఫ్‌లైన్‌లో ఉంది. ఏదీ నమోదు కాలేదు.',
+    clarifyOffline: 'సమాధానం నమోదు చేయడానికి బ్యాకెండ్ అందుబాటులో లేదు. ఎటువంటి ఊహ చేయబడలేదు.',
+    verdicts: {
+      WARN: 'హెచ్చరిక (WARN)',
+      ASK: 'ప్రశ్న (ASK)',
+      INFORM: 'సమాచారం (INFORM)',
+      ABSTAIN: 'నిలిపివేత (ABSTAIN)',
+    },
+    reconcileStatus: {
+      MATCHED: 'సరిపోయింది',
+      UNEXPLAINED_MISMATCH: 'వివరించని తేడా',
+      RECOUNT_REQUIRED: 'మళ్ళీ లెక్కించండి',
+    } as Record<string, string>,
+  },
+  hi: {
+    titleAlerts: 'त्रिवेद नकद-सुरक्षा निर्णय गेट',
+    titleOverview: 'नकद-सुरक्षा जांच',
+    subtitle: 'सटीक पैसा मिलान • अपेक्षित खाता शुद्ध राशि:',
+    telemetryOffline: 'टेलीमेट्री ऑफ़लाइन',
+    countedCash: 'गिनी गई दराज नकदी (₹)',
+    countedCashPh: 'जैसे 5000',
+    billDue: 'बकाया बिल (₹)',
+    billDuePh: 'जैसे 6000',
+    priorPayment: 'संभावित पूर्व भुगतान (₹)',
+    priorPaymentPh: 'जैसे 2000',
+    optional: '(वैकल्पिक)',
+    runCheck: 'नकद-सुरक्षा जांच करें',
+    checking: 'जांच हो रही है...',
+    validCounted: 'गिनी गई दराज नकदी के लिए सही राशि दर्ज करें।',
+    validBill: 'बकाया बिल के लिए सही राशि दर्ज करें।',
+    validPrior: 'संभावित पूर्व भुगतान के लिए सही राशि दर्ज करें।',
+    priorExceedsBill: 'पूर्व भुगतान बकाया बिल से अधिक नहीं हो सकता।',
+    backendOffline:
+      'त्रिवेद निर्णय बैकएंड अभी ऑफ़लाइन है। आपका मौजूदा डेटा सुरक्षित है; सर्वर चालू होने पर फिर प्रयास करें।',
+    diff: 'अंतर:',
+    bothBranchesOpen: 'दोनों स्थितियां खुली रखी गईं',
+    worstCaseBalance: 'सबसे कम (जोखिम) शेष',
+    singleQuestionTitle: 'निर्णय बदलने वाला मुख्य प्रश्न',
+    yesPaid: 'हाँ, भुगतान किया',
+    noNotPaid: 'नहीं, भुगतान नहीं हुआ',
+    unsureKeepBoth: 'पक्का नहीं (दोनों खुले रखें)',
+    stopReading: 'पढ़ना रोकें',
+    readAloud: 'प्रश्न सुनें',
+    rankedActions: 'अनुशंसित कार्य (क्रम में)',
+    worstShortage: 'अधिकतम कमी:',
+    abstainDeferred: 'निर्णय ABSTAIN होने के कारण कार्य सुझाव रोके गए हैं।',
+    draftTitle: 'ड्राफ्ट प्रमाण पुष्टि',
+    neverAutoCommits: '(अपने आप सेव नहीं होता)',
+    amountLabel: 'राशि (₹)',
+    amountPh: 'जैसे 1250',
+    dateLabel: 'तिथि',
+    counterpartyLabel: 'लेन-देन पक्ष',
+    counterpartyPh: 'आपूर्तिकर्ता / ग्राहक',
+    entryTypeLabel: 'एंट्री प्रकार',
+    validateDraft: 'ड्राफ्ट जांचें',
+    validating: 'जांच हो रही है...',
+    confirmSave: 'पुष्टि करें और सहेजें',
+    saving: 'सहेजा जा रहा है...',
+    duplicateWarning: 'डुप्लीकेट चेतावनी: मिलता-जुलता रिकॉर्ड पहले से मौजूद है।',
+    blockingFlags: 'रुकावट कारण:',
+    confirmedReplay: 'पहले ही पुष्टि की जा चुकी है (डुप्लीकेट रोका गया)।',
+    confirmedSaved: 'पुष्टि कर खाते में सहेजा गया।',
+    evidenceOfflineDraft: 'प्रमाण बैकएंड ऑफ़लाइन है। ड्राफ्ट सहेजा नहीं गया।',
+    evidenceOfflineConfirm: 'प्रमाण बैकएंड ऑफ़लाइन है। कुछ भी दर्ज नहीं हुआ।',
+    clarifyOffline: 'स्पष्टीकरण दर्ज करने हेतु बैकएंड उपलब्ध नहीं है। कोई अनुमान नहीं लगाया गया।',
+    verdicts: {
+      WARN: 'चेतावनी (WARN)',
+      ASK: 'पूछें (ASK)',
+      INFORM: 'सूचना (INFORM)',
+      ABSTAIN: 'स्थगित (ABSTAIN)',
+    },
+    reconcileStatus: {
+      MATCHED: 'मिलान हुआ',
+      UNEXPLAINED_MISMATCH: 'अस्पष्ट अंतर',
+      RECOUNT_REQUIRED: 'फिर से गिनें',
+    } as Record<string, string>,
+  },
+} as const;
+
 export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: TrivedaDecisionCardProps) {
   const { entries, language, retryLoadUserData, refreshBackendData } = useApp();
   const isAlertsMode = mode === 'alerts';
+  const copy = language === 'te' ? CARD_COPY.te : language === 'hi' ? CARD_COPY.hi : CARD_COPY.en;
 
   const expectedLedgerPaise = useMemo(() => {
     let netRupees = 0;
@@ -253,24 +446,24 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
 
     const countedPaise = countedCashInput.trim() === '' ? null : parseRupeesToPaise(countedCashInput);
     if (countedCashInput.trim() !== '' && countedPaise === null) {
-      setValidationNote('Enter a valid non-negative rupee amount for Counted Drawer Cash.');
+      setValidationNote(copy.validCounted);
       return;
     }
 
     const billPaise = billDueInput.trim() === '' ? 0 : parseRupeesToPaise(billDueInput);
     if (billDueInput.trim() !== '' && billPaise === null) {
-      setValidationNote('Enter a valid non-negative rupee amount for Bill Due.');
+      setValidationNote(copy.validBill);
       return;
     }
 
     const priorPaise = priorPaymentInput.trim() === '' ? 0 : parseRupeesToPaise(priorPaymentInput);
     if (priorPaymentInput.trim() !== '' && priorPaise === null) {
-      setValidationNote('Enter a valid non-negative rupee amount for Possible Prior Payment.');
+      setValidationNote(copy.validPrior);
       return;
     }
 
     if ((priorPaise ?? 0) > (billPaise ?? 0)) {
-      setValidationNote('Possible Prior Payment cannot exceed Bill Due.');
+      setValidationNote(copy.priorExceedsBill);
       return;
     }
 
@@ -342,9 +535,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
       setDecisionResult(decData);
       fetchMonitoring();
     } catch {
-      setApiFallbackNote(
-        'TriVeda decision backend is currently offline. Your existing screen data remains intact; try again when the server is running.'
-      );
+      setApiFallbackNote(copy.backendOffline);
     } finally {
       setChecking(false);
     }
@@ -373,7 +564,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
       setDecisionResult(data);
       fetchMonitoring();
     } catch {
-      setApiFallbackNote('Unable to reach backend to record clarification. No assumption was made.');
+      setApiFallbackNote(copy.clarifyOffline);
     } finally {
       setClarifying(false);
     }
@@ -432,7 +623,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
       setDraftResult(data);
       fetchMonitoring();
     } catch {
-      setDraftErrorMsg('Evidence backend is offline. Draft was not saved.');
+      setDraftErrorMsg(copy.evidenceOfflineDraft);
     } finally {
       setDraftLoading(false);
     }
@@ -469,8 +660,8 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
       if (data.status === 'CONFIRMED') {
         setDraftStatusMsg(
           data.replay
-            ? 'Already confirmed earlier (duplicate suppressed).'
-            : 'Confirmed and saved to ledger.'
+            ? copy.confirmedReplay
+            : copy.confirmedSaved
         );
         if (!data.replay) {
           try {
@@ -485,7 +676,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
       }
       fetchMonitoring();
     } catch {
-      setDraftErrorMsg('Evidence backend is offline. Nothing was committed.');
+      setDraftErrorMsg(copy.evidenceOfflineConfirm);
     } finally {
       setConfirmLoading(false);
     }
@@ -511,19 +702,19 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-semibold font-sora text-sm sm:text-base text-foreground">
-                {isAlertsMode ? 'TriVeda Cash-Safety Decision Gate' : 'Cash-Safety Check'}
+                {isAlertsMode ? copy.titleAlerts : copy.titleOverview}
               </h3>
               {verdictMeta && VerdictIcon && (
                 <span
                   className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold tracking-wide ${verdictMeta.badgeClass}`}
                 >
                   <VerdictIcon className="size-3.5" />
-                  {verdictMeta.label}
+                  {verdict ? copy.verdicts[verdict] : verdictMeta.label}
                 </span>
               )}
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Exact paise reconciliation • Expected ledger net:{' '}
+              {copy.subtitle}{' '}
               <span className="font-semibold text-foreground tabular-nums">
                 {formatPaiseINR(expectedLedgerPaise)}
               </span>
@@ -556,7 +747,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
               </span>
             </>
           ) : (
-            <span>telemetry offline</span>
+            <span>{copy.telemetryOffline}</span>
           )}
         </div>
       </div>
@@ -565,7 +756,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
       <div className={`mt-4 grid gap-3 ${compact ? 'sm:grid-cols-4' : 'md:grid-cols-4'} items-end`}>
         <div>
           <label className="block text-[11px] font-semibold text-muted-foreground mb-1">
-            Counted Drawer Cash (₹)
+            {copy.countedCash}
           </label>
           <input
             type="number"
@@ -574,14 +765,14 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
             inputMode="decimal"
             value={countedCashInput}
             onChange={(e) => setCountedCashInput(e.target.value)}
-            placeholder="e.g. 5000"
+            placeholder={copy.countedCashPh}
             className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 tabular-nums"
           />
         </div>
 
         <div>
           <label className="block text-[11px] font-semibold text-muted-foreground mb-1">
-            Bill Due (₹) <span className="font-normal opacity-75">(optional)</span>
+            {copy.billDue} <span className="font-normal opacity-75">{copy.optional}</span>
           </label>
           <input
             type="number"
@@ -590,14 +781,14 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
             inputMode="decimal"
             value={billDueInput}
             onChange={(e) => setBillDueInput(e.target.value)}
-            placeholder="e.g. 6000"
+            placeholder={copy.billDuePh}
             className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 tabular-nums"
           />
         </div>
 
         <div>
           <label className="block text-[11px] font-semibold text-muted-foreground mb-1">
-            Possible Prior Payment (₹) <span className="font-normal opacity-75">(optional)</span>
+            {copy.priorPayment} <span className="font-normal opacity-75">{copy.optional}</span>
           </label>
           <input
             type="number"
@@ -606,7 +797,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
             inputMode="decimal"
             value={priorPaymentInput}
             onChange={(e) => setPriorPaymentInput(e.target.value)}
-            placeholder="e.g. 2000"
+            placeholder={copy.priorPaymentPh}
             className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 tabular-nums"
           />
         </div>
@@ -620,10 +811,10 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
           {checking ? (
             <>
               <Loader2 className="size-3.5 animate-spin mr-1.5" />
-              Checking...
+              {copy.checking}
             </>
           ) : (
-            'Run Cash-Safety Check'
+            copy.runCheck
           )}
         </Button>
       </div>
@@ -656,13 +847,13 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
                   : 'bg-amber-500/15 text-amber-900 dark:text-amber-200'
               }`}
             >
-              {reconcileResult.status}
+              {(reconcileResult.status && copy.reconcileStatus[reconcileResult.status]) || reconcileResult.status}
             </span>
             <span className="text-muted-foreground">{reconcileResult.message}</span>
           </div>
           {typeof reconcileResult.residual_paise === 'number' && (
             <span className="font-bold text-foreground tabular-nums">
-              Diff: {formatPaiseINR(reconcileResult.residual_paise)}
+              {copy.diff} {formatPaiseINR(reconcileResult.residual_paise)}
             </span>
           )}
         </div>
@@ -675,11 +866,11 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${verdictMeta.badgeClass}`}>
-                  {verdictMeta.label}
+                  {verdict ? copy.verdicts[verdict] : verdictMeta.label}
                 </span>
                 {decisionResult.branches_kept_open && (
                   <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-900 dark:text-amber-200 text-[10px] font-semibold">
-                    Both branches kept open
+                    {copy.bothBranchesOpen}
                   </span>
                 )}
               </div>
@@ -689,7 +880,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
             {decisionResult.simulation &&
               typeof decisionResult.simulation.worst_min_balance_paise === 'number' && (
                 <div className="text-right text-[11px]">
-                  <p className="text-muted-foreground">Worst-case balance</p>
+                  <p className="text-muted-foreground">{copy.worstCaseBalance}</p>
                   <p
                     className={`font-bold font-sora tabular-nums ${
                       decisionResult.simulation.worst_min_balance_paise < 0
@@ -709,7 +900,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-0.5">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                    Single Decision-Changing Question
+                    {copy.singleQuestionTitle}
                   </p>
                   <p className="text-xs font-semibold text-foreground leading-relaxed">
                     {decisionResult.question.question}
@@ -718,7 +909,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
                 <button
                   type="button"
                   onClick={handleSpeakQuestion}
-                  title={speaking ? 'Stop reading' : 'Read question aloud'}
+                  title={speaking ? copy.stopReading : copy.readAloud}
                   className="grid size-8 place-items-center rounded-lg border border-amber-300/70 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 shrink-0 cursor-pointer"
                 >
                   {speaking ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
@@ -733,7 +924,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
                   onClick={() => handleClarify('yes')}
                   className="rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
                 >
-                  Yes, Paid
+                  {copy.yesPaid}
                 </Button>
                 <Button
                   type="button"
@@ -743,7 +934,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
                   onClick={() => handleClarify('no')}
                   className="rounded-lg text-xs font-semibold border-rose-300 text-rose-800 dark:text-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
                 >
-                  No, Not Paid
+                  {copy.noNotPaid}
                 </Button>
                 <Button
                   type="button"
@@ -753,7 +944,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
                   onClick={() => handleClarify('unsure')}
                   className="rounded-lg text-xs font-semibold border-slate-300 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  Unsure (Keep Both Open)
+                  {copy.unsureKeepBoth}
                 </Button>
               </div>
             </div>
@@ -763,7 +954,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
           {actions.length > 0 && (
             <div className="pt-2 border-t border-border/50 space-y-2">
               <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Ranked Feasible Actions
+                {copy.rankedActions}
               </p>
               <div className="space-y-1.5">
                 {actions.map((action) => (
@@ -778,7 +969,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
                       <span className="font-medium text-foreground truncate">{action.label}</span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                      <span className="text-[11px] text-muted-foreground">Worst shortage:</span>
+                      <span className="text-[11px] text-muted-foreground">{copy.worstShortage}</span>
                       <span
                         className={`font-bold ${
                           action.worst_shortage_paise > 0
@@ -797,7 +988,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
 
           {decisionResult.action_evaluation?.deferred && decisionResult.verdict === 'ABSTAIN' && (
             <p className="text-[11px] text-slate-600 dark:text-slate-300 italic">
-              Action recommendations are deferred while verdict is ABSTAIN.
+              {copy.abstainDeferred}
             </p>
           )}
         </div>
@@ -812,9 +1003,9 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
         >
           <span className="inline-flex items-center gap-2">
             <FilePlus2 className="size-3.5 text-primary" />
-            Draft Evidence Confirmation
+            {copy.draftTitle}
             <span className="text-[10px] font-normal text-muted-foreground">
-              (never auto-commits)
+              {copy.neverAutoCommits}
             </span>
           </span>
           {draftOpen ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
@@ -825,7 +1016,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="block text-[10px] font-semibold text-muted-foreground mb-1">
-                  Amount (₹)
+                  {copy.amountLabel}
                 </label>
                 <input
                   type="number"
@@ -833,13 +1024,13 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
                   step="0.01"
                   value={draftAmountInput}
                   onChange={(e) => setDraftAmountInput(e.target.value)}
-                  placeholder="e.g. 1250"
+                  placeholder={copy.amountPh}
                   className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground tabular-nums"
                 />
               </div>
               <div>
                 <label className="block text-[10px] font-semibold text-muted-foreground mb-1">
-                  Date
+                  {copy.dateLabel}
                 </label>
                 <input
                   type="date"
@@ -850,19 +1041,19 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
               </div>
               <div>
                 <label className="block text-[10px] font-semibold text-muted-foreground mb-1">
-                  Counterparty
+                  {copy.counterpartyLabel}
                 </label>
                 <input
                   type="text"
                   value={draftCounterparty}
                   onChange={(e) => setDraftCounterparty(e.target.value)}
-                  placeholder="Supplier / Customer"
+                  placeholder={copy.counterpartyPh}
                   className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
                 />
               </div>
               <div>
                 <label className="block text-[10px] font-semibold text-muted-foreground mb-1">
-                  Entry Type
+                  {copy.entryTypeLabel}
                 </label>
                 <select
                   value={draftEntryType}
@@ -886,7 +1077,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
                 onClick={handleCreateDraft}
                 className="rounded-lg text-xs font-semibold cursor-pointer"
               >
-                {draftLoading ? 'Validating...' : 'Validate Draft'}
+                {draftLoading ? copy.validating : copy.validateDraft}
               </Button>
 
               {draftResult && draftResult.status === 'DRAFT' && (
@@ -897,7 +1088,7 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
                   onClick={handleConfirmDraft}
                   className="rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
                 >
-                  {confirmLoading ? 'Saving...' : 'Confirm & Save'}
+                  {confirmLoading ? copy.saving : copy.confirmSave}
                 </Button>
               )}
             </div>
@@ -905,13 +1096,13 @@ export function TrivedaDecisionCard({ compact = false, mode = 'overview' }: Triv
             {draftResult?.duplicate_warning && (
               <div className="rounded-lg border border-amber-300/80 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 flex items-center gap-2">
                 <AlertTriangle className="size-3.5 shrink-0" />
-                <span>Duplicate warning: matching record already exists in drafts or confirmed ledger.</span>
+                <span>{copy.duplicateWarning}</span>
               </div>
             )}
 
             {draftResult?.blocking_flags && draftResult.blocking_flags.length > 0 && (
               <div className="rounded-lg border border-rose-300/80 bg-rose-50/70 dark:bg-rose-950/20 px-3 py-2 text-[11px] text-rose-800 dark:text-rose-200">
-                <span className="font-semibold">Blocking flags: </span>
+                <span className="font-semibold">{copy.blockingFlags} </span>
                 {draftResult.blocking_flags.join(', ')}
               </div>
             )}

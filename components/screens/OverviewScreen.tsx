@@ -69,6 +69,8 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
 
   const { user, isDemo } = useAuth();
   const isTe = language === 'te';
+  const isHi = language === 'hi';
+  const tr = (en: string, te: string, hi: string) => (isTe ? te : isHi ? hi : en);
   const [timeframe, setTimeframe] = useState<OverviewTimeframe>('30d');
 
   const timeframeSummary = useMemo(
@@ -77,16 +79,16 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
   );
 
   const timeframeLabel = timeframe === '7d'
-    ? (isTe ? 'గత 7 రోజులు' : 'Last 7 Days')
+    ? tr('Last 7 Days', 'గత 7 రోజులు', 'पिछले 7 दिन')
     : timeframe === '30d'
-    ? (isTe ? 'గత 30 రోజులు' : 'Last 30 Days')
-    : (isTe ? 'గత 3 నెలలు' : 'Last 3 Months');
+    ? tr('Last 30 Days', 'గత 30 రోజులు', 'पिछले 30 दिन')
+    : tr('Last 3 Months', 'గత 3 నెలలు', 'पिछले 3 महीने');
 
   const getGreeting = () => {
     const hour = new Date().getHours();
-    if (hour < 12) return isTe ? 'శుభోదయం' : 'Good morning';
-    if (hour < 17) return isTe ? 'శుభ మధ్యాహ్నం' : 'Good afternoon';
-    return isTe ? 'శుభ సాయంత్రం' : 'Good evening';
+    if (hour < 12) return tr('Good morning', 'శుభోదయం', 'सुप्रभात');
+    if (hour < 17) return tr('Good afternoon', 'శుభ మధ్యాహ్నం', 'नमस्कार');
+    return tr('Good evening', 'శుభ సాయంత్రం', 'शुभ संध्या');
   };
 
   const displayName = profile.name || user?.name || user?.email?.split('@')[0] || (isDemo ? 'Anita Sharma' : 'Entrepreneur');
@@ -97,12 +99,12 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
     const empty = () => ({ Income: 0, Expense: 0, Net: 0 });
 
     const dayBuckets = Array.from({ length: 7 }, (_, i) => ({
-      period: new Date(today - (6 - i) * DAY_MS).toLocaleDateString(isTe ? 'te-IN' : 'en-US', { weekday: 'short' }),
+      period: new Date(today - (6 - i) * DAY_MS).toLocaleDateString(isTe ? 'te-IN' : isHi ? 'hi-IN' : 'en-US', { weekday: 'short' }),
       start: today - (6 - i) * DAY_MS,
     }));
 
     const weekBuckets = Array.from({ length: 4 }, (_, i) => ({
-      period: isTe ? `వారం ${i + 1}` : `Week ${i + 1}`,
+      period: tr(`Week ${i + 1}`, `వారం ${i + 1}`, `सप्ताह ${i + 1}`),
       start: today - (3 - i) * 7 * DAY_MS - 6 * DAY_MS,
     }));
 
@@ -110,7 +112,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
       const d = new Date(today);
       const monthStart = new Date(d.getFullYear(), d.getMonth() - (2 - i), 1).getTime();
       return {
-        period: new Date(monthStart).toLocaleDateString(isTe ? 'te-IN' : 'en-US', { month: 'short' }),
+        period: new Date(monthStart).toLocaleDateString(isTe ? 'te-IN' : isHi ? 'hi-IN' : 'en-US', { month: 'short' }),
         start: monthStart,
       };
     });
@@ -156,7 +158,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
     }
 
     return datasets;
-  }, [entries, isTe]);
+  }, [entries, isTe, isHi]);
 
   // Real health-score delta
   const healthDelta = useMemo(() => {
@@ -209,9 +211,11 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
               {getGreeting()}, {displayName}
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              {isTe
-                ? 'మీ గ్రామీణ వ్యాపార ఆర్థిక స్థితి, రుణ అర్హత మరియు AI ఆధారిత వ్యాపార మార్గదర్శకత్వ సమాచారం.'
-                : 'Here is your current enterprise financial position, credit-readiness status, and actionable business outlook.'}
+              {tr(
+                'Here is your current enterprise financial position, credit-readiness status, and actionable business outlook.',
+                'మీ గ్రామీణ వ్యాపార ఆర్థిక స్థితి, రుణ అర్హత మరియు AI ఆధారిత వ్యాపార మార్గదర్శకత్వ సమాచారం.',
+                'यहाँ आपकी वर्तमान व्यापार वित्तीय स्थिति, ऋण तैयारी और उपयोगी व्यापार मार्गदर्शन है।'
+              )}
             </p>
           </div>
 
@@ -219,22 +223,28 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-white/5 backdrop-blur-md p-4 rounded-2xl border border-white/10 shrink-0">
             <div className="space-y-0.5">
               <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                {isTe ? `అవసరమైన మార్జిన్ (${finance.marginPercentage}%)` : `Required Margin (${finance.marginPercentage}%)`}
+                {tr(
+                  `Required Margin (${finance.marginPercentage}%)`,
+                  `అవసరమైన మార్జిన్ (${finance.marginPercentage}%)`,
+                  `आवश्यक मार्जिन (${finance.marginPercentage}%)`
+                )}
               </p>
               <p className="text-sm font-bold font-sora text-white">
                 {formatINR(requiredMargin)}
               </p>
               {marginShortfall > 0 && (
                 <p className="text-[10px] font-semibold text-amber-300">
-                  {isTe
-                    ? `లోటు: ${formatINR(marginShortfall)} (మీ వద్ద ${formatINR(userAvailableCapital)})`
-                    : `Shortfall: ${formatINR(marginShortfall)} (Have ${formatINR(userAvailableCapital)})`}
+                  {tr(
+                    `Shortfall: ${formatINR(marginShortfall)} (Have ${formatINR(userAvailableCapital)})`,
+                    `లోటు: ${formatINR(marginShortfall)} (మీ వద్ద ${formatINR(userAvailableCapital)})`,
+                    `कमी: ${formatINR(marginShortfall)} (उपलब्ध ${formatINR(userAvailableCapital)})`
+                  )}
                 </p>
               )}
             </div>
             <div className="space-y-0.5">
               <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                {isTe ? 'రుణ అర్హత' : 'Loan Eligible'}
+                {tr('Estimated Loan', 'రుణ అర్హత', 'अनुमानित ऋण')}
               </p>
               <p className="text-sm font-bold font-sora text-emerald-300">
                 {formatINR(finance.loanAmount)}
@@ -245,7 +255,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
             </div>
             <div className="space-y-0.5 col-span-2 sm:col-span-1">
               <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                {isTe ? 'క్రెడిట్ హెల్త్' : 'Credit Score'}
+                {tr('Readiness Score', 'క్రెడిట్ హెల్త్', 'तैयारी स्कोर')}
               </p>
               <div className="flex items-center gap-1.5">
                 <span className="text-sm font-bold font-sora text-amber-300">
@@ -273,14 +283,18 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
           <div>
             <div className="flex items-center gap-2">
               <h2 className="font-semibold font-sora text-base text-foreground">
-                {isTe ? 'నగదు ప్రవాహ విశ్లేషణ' : 'Cash Flow Trajectory'}
+                {tr('Cash Flow Trajectory', 'నగదు ప్రవాహ విశ్లేషణ', 'नकदी प्रवाह विश्लेषण')}
               </h2>
               <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
-                {isTe ? 'ఇంటరాక్టివ్' : 'Interactive'}
+                {tr('Interactive', 'ఇంటరాక్టివ్', 'इंटरैक्टिव')}
               </span>
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              {isTe ? 'ఆదాయం, ఖర్చులు మరియు నికర నగదు ప్రవాహం' : 'Historical inflow, operational expenses, and net surplus'}
+              {tr(
+                'Historical inflow, operational expenses, and net surplus',
+                'ఆదాయం, ఖర్చులు మరియు నికర నగదు ప్రవాహం',
+                'आय, परिचालन व्यय और शुद्ध अधिशेष'
+              )}
             </p>
           </div>
 
@@ -292,7 +306,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
                 timeframe === '7d' ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              {isTe ? '7 రోజులు' : '7 Days'}
+              {tr('7 Days', '7 రోజులు', '7 दिन')}
             </button>
             <button
               onClick={() => setTimeframe('30d')}
@@ -300,7 +314,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
                 timeframe === '30d' ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              {isTe ? '30 రోజులు' : '30 Days'}
+              {tr('30 Days', '30 రోజులు', '30 दिन')}
             </button>
             <button
               onClick={() => setTimeframe('3m')}
@@ -308,7 +322,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
                 timeframe === '3m' ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              {isTe ? '3 నెలలు' : '3 Months'}
+              {tr('3 Months', '3 నెలలు', '3 महीने')}
             </button>
           </div>
         </div>
@@ -362,7 +376,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
               <Area
                 type="monotone"
                 dataKey="Income"
-                name={isTe ? 'ఆదాయం' : 'Income'}
+                name={tr('Income', 'ఆదాయం', 'आय')}
                 stroke={theme === 'dark' ? '#34D399' : '#10B981'}
                 strokeWidth={2.5}
                 fillOpacity={1}
@@ -377,7 +391,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
               <Area
                 type="monotone"
                 dataKey="Expense"
-                name={isTe ? 'ఖర్చులు' : 'Expense'}
+                name={tr('Expense', 'ఖర్చులు', 'खर्च')}
                 stroke={theme === 'dark' ? '#FBBF24' : '#F59E0B'}
                 strokeWidth={2.5}
                 fillOpacity={1}
@@ -392,7 +406,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
               <Line
                 type="monotone"
                 dataKey="Net"
-                name={isTe ? 'నికర మిగులు' : 'Net Surplus'}
+                name={tr('Net Surplus', 'నికర మిగులు', 'शुद्ध अधिशेष')}
                 stroke={theme === 'dark' ? '#60A5FA' : '#3B82F6'}
                 strokeWidth={2}
                 strokeDasharray="4 4"
@@ -405,14 +419,14 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-4">
-            <span>{isTe ? 'నికర లాభం' : 'Net Margin'}: <strong className="text-foreground">{timeframeSummary.marginPct}%</strong></span>
-            <span>{isTe ? 'లావాదేవీలు' : 'Transactions'} ({timeframeLabel}): <strong className="text-foreground">{timeframeSummary.transactionCount}</strong></span>
+            <span>{tr('Net Margin', 'నికర లాభం', 'शुद्ध मार्जिन')}: <strong className="text-foreground">{timeframeSummary.marginPct}%</strong></span>
+            <span>{tr('Transactions', 'లావాదేవీలు', 'लेन-देन')} ({timeframeLabel}): <strong className="text-foreground">{timeframeSummary.transactionCount}</strong></span>
           </div>
           <button
             onClick={() => setActive('Cash Flow')}
             className="text-xs font-semibold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer transition-transform active:scale-[0.98]"
           >
-            <span>{isTe ? 'వివరణాత్మక నగదు ప్రవాహం' : 'Detailed Cash Flow'}</span>
+            <span>{tr('Detailed Cash Flow', 'వివరణాత్మక నగదు ప్రవాహం', 'विस्तृत नकदी प्रवाह')}</span>
             <ChevronRight className="size-3.5" />
           </button>
         </div>
@@ -426,11 +440,11 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
         <div className="stagger-2 hover-lift rounded-2xl border border-slate-200/80 dark:border-border/80 bg-white dark:bg-card p-5 shadow-xs flex flex-col justify-between transition-all">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              {isTe ? 'మొత్తం రాబడి' : 'TOTAL INFLOW'}
+              {tr('TOTAL INFLOW', 'మొత్తం రాబడి', 'कुल आय')}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
               <ArrowUpRight className="size-3" />
-              {timeframeSummary.incomeCount} {isTe ? 'ఎంట్రీలు' : 'inflows'}
+              {timeframeSummary.incomeCount} {tr('inflows', 'ఎంట్రీలు', 'प्रविष्टियाँ')}
             </span>
           </div>
           <div className="mt-3">
@@ -439,8 +453,8 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
             </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
               {timeframeSummary.transactionCount > 0
-                ? `${timeframeLabel} • ${isTe ? 'ధృవీకరించబడిన రాబడి' : 'Recorded enterprise income'}`
-                : `${timeframeLabel} • ${isTe ? 'ఎంట్రీలు నమోదు కాలేదు' : 'No entries in this window'}`}
+                ? `${timeframeLabel} • ${tr('Recorded enterprise income', 'ధృవీకరించబడిన రాబడి', 'दर्ज की गई आय')}`
+                : `${timeframeLabel} • ${tr('No entries in this window', 'ఎంట్రీలు నమోదు కాలేదు', 'इस अवधि में कोई एंट्री नहीं')}`}
             </p>
           </div>
         </div>
@@ -449,11 +463,11 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
         <div className="stagger-3 hover-lift rounded-2xl border border-slate-200/80 dark:border-border/80 bg-white dark:bg-card p-5 shadow-xs flex flex-col justify-between transition-all">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              {isTe ? 'మొత్తం ఖర్చులు' : 'TOTAL OUTFLOW'}
+              {tr('TOTAL OUTFLOW', 'మొత్తం ఖర్చులు', 'कुल खर्च')}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-400">
               <ArrowDownRight className="size-3" />
-              {timeframeSummary.expenseCount} {isTe ? 'ఖర్చులు' : 'outflows'}
+              {timeframeSummary.expenseCount} {tr('outflows', 'ఖర్చులు', 'खर्च')}
             </span>
           </div>
           <div className="mt-3">
@@ -462,8 +476,8 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
             </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
               {timeframeSummary.transactionCount > 0
-                ? `${timeframeLabel} • ${isTe ? 'నిర్వహణ ఖర్చులు' : 'Operational & input overhead'}`
-                : `${timeframeLabel} • ${isTe ? 'ఖర్చుల రికార్డులు లేవు' : 'No recorded expenses'}`}
+                ? `${timeframeLabel} • ${tr('Operational & input overhead', 'నిర్వహణ ఖర్చులు', 'संचालन खर्च')}`
+                : `${timeframeLabel} • ${tr('No recorded expenses', 'ఖర్చుల రికార్డులు లేవు', 'कोई खर्च दर्ज नहीं')}`}
             </p>
           </div>
         </div>
@@ -472,10 +486,10 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
         <div className="stagger-4 hover-lift rounded-2xl border border-slate-200/80 dark:border-border/80 bg-white dark:bg-card p-5 shadow-xs flex flex-col justify-between transition-all">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              {isTe ? 'నికర మిగులు' : 'NET CASH SURPLUS'}
+              {tr('NET CASH SURPLUS', 'నికర మిగులు', 'शुद्ध अधिशेष')}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-              {timeframeSummary.marginPct}% {isTe ? 'మార్జిన్' : 'Margin'}
+              {timeframeSummary.marginPct}% {tr('Margin', 'మార్జిన్', 'मार्जिन')}
             </span>
           </div>
           <div className="mt-3">
@@ -484,8 +498,8 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
             </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
               {timeframeSummary.transactionCount > 0
-                ? `${timeframeLabel} • ${isTe ? 'రుణ చెల్లింపు సామర్థ్యం' : 'Debt servicing cash cushion'}`
-                : `${timeframeLabel} • ${isTe ? 'లాగ్‌బుక్‌లో రికార్డు చేయండి' : 'Awaiting logbook entries'}`}
+                ? `${timeframeLabel} • ${tr('Debt servicing cash cushion', 'రుణ చెల్లింపు సామర్థ్యం', 'ऋण भुगतान क्षमता')}`
+                : `${timeframeLabel} • ${tr('Awaiting logbook entries', 'లాగ్‌బుక్‌లో రికార్డు చేయండి', 'लॉगबुक प्रविष्टि की प्रतीक्षा')}`}
             </p>
           </div>
         </div>
@@ -494,10 +508,10 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
         <div className="stagger-5 hover-lift rounded-2xl border border-slate-200/80 dark:border-border/80 bg-white dark:bg-card p-5 shadow-xs flex flex-col justify-between transition-all">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              {isTe ? 'రుణ అవసరం' : 'LOAN REQUIREMENT'}
+              {tr('LOAN REQUIREMENT', 'రుణ అవసరం', 'ऋण आवश्यकता')}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
-              {finance.loanPercentage}% {isTe ? 'రుణం' : 'Credit'}
+              {finance.loanPercentage}% {tr('Credit', 'రుణం', 'ऋण')}
             </span>
           </div>
           <div className="mt-3">
@@ -509,9 +523,11 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
             </p>
             {marginShortfall > 0 && (
               <p className="mt-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
-                {isTe
-                  ? `మార్జిన్ లోటు: ${formatINR(marginShortfall)}`
-                  : `Margin shortfall: ${formatINR(marginShortfall)}`}
+                {tr(
+                  `Margin shortfall: ${formatINR(marginShortfall)}`,
+                  `మార్జిన్ లోటు: ${formatINR(marginShortfall)}`,
+                  `मार्जिन कमी: ${formatINR(marginShortfall)}`
+                )}
               </p>
             )}
           </div>
@@ -528,10 +544,10 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
             <div className="flex items-center justify-between pb-3 border-b">
               <div>
                 <h2 className="font-semibold font-sora text-base text-foreground">
-                  {isTe ? 'క్రెడిట్ సంసిద్ధత స్కోరు' : 'Credit-Readiness Score'}
+                  {tr('Readiness Score', 'క్రెడిట్ సంసిద్ధత స్కోరు', 'ऋण तैयारी स्कोर')}
                 </h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  {isTe ? 'పారదర్శక 3-పారామితుల స్కోరు' : 'Transparent deterministic scoring'}
+                  {tr('Transparent deterministic scoring', 'పారదర్శక 3-పారామితుల స్కోరు', 'पारदर्शी 3-बिंदु स्कोरिंग')}
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-800 dark:text-emerald-400 shadow-2xs">
@@ -591,7 +607,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
             <div className="space-y-3">
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="font-medium text-muted-foreground">{isTe ? 'లాగ్‌బుక్ స్థిరత్వం' : 'Logging Consistency'}</span>
+                  <span className="font-medium text-muted-foreground">{tr('Logging Consistency', 'లాగ్‌బుక్ స్థిరత్వం', 'लॉगबुक नियमितता')}</span>
                   <span className="font-semibold text-foreground">{healthScore.loggingScore}%</span>
                 </div>
                 <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
@@ -601,7 +617,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="font-medium text-muted-foreground">{isTe ? 'లాభాల సరళి' : 'Profit Trend'}</span>
+                  <span className="font-medium text-muted-foreground">{tr('Profit Trend', 'లాభాల సరళి', 'लाभ का रुझान')}</span>
                   <span className="font-semibold text-foreground">{healthScore.profitTrendScore}%</span>
                 </div>
                 <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
@@ -611,7 +627,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="font-medium text-muted-foreground">{isTe ? 'వ్యయ నియంత్రణ' : 'Expense Control'}</span>
+                  <span className="font-medium text-muted-foreground">{tr('Expense Control', 'వ్యయ నియంత్రణ', 'खर्च नियंत्रण')}</span>
                   <span className="font-semibold text-foreground">{healthScore.expenseRatioScore}%</span>
                 </div>
                 <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
@@ -626,7 +642,7 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
               onClick={() => setActive('Credit Score')}
               className="w-full text-center text-xs font-semibold text-primary hover:underline cursor-pointer transition-transform active:scale-[0.99]"
             >
-              {isTe ? 'పూర్తి క్రెడిట్ హెల్త్ నివేదిక చూడండి →' : 'View Full Credit Health Breakdown →'}
+              {tr('View Full Credit Health Breakdown →', 'పూర్తి క్రెడిట్ హెల్త్ నివేదిక చూడండి →', 'पूरा क्रेडिट स्वास्थ्य विवरण देखें →')}
             </button>
           </div>
         </section>
@@ -637,17 +653,17 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
             <div className="flex items-center justify-between pb-3 border-b">
               <div>
                 <h2 className="font-semibold font-sora text-base text-foreground">
-                  {isTe ? 'ఇటీవలి లాగ్‌బుక్ రికార్డులు' : 'Recent Logbook Entries'}
+                  {tr('Recent Logbook Entries', 'ఇటీవలి లాగ్‌బుక్ రికార్డులు', 'हाल की लॉगबुक प्रविष्टियाँ')}
                 </h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  {isTe ? 'మీ తాజా లాగ్‌బుక్ రికార్డులు' : 'Your latest recorded sales and operating expenses'}
+                  {tr('Your latest recorded sales and operating expenses', 'మీ తాజా లాగ్‌బుక్ రికార్డులు', 'आपकी ताज़ा बिक्री और खर्च की प्रविष्टियाँ')}
                 </p>
               </div>
               <button
                 onClick={() => setActive('Digital Logbook')}
                 className="text-xs font-semibold text-primary hover:underline cursor-pointer transition-transform active:scale-[0.98]"
               >
-                {isTe ? 'లాగ్‌బుక్ తెరవండి →' : 'Open Logbook →'}
+                {tr('Open Logbook →', 'లాగ్‌బుక్ తెరవండి →', 'लॉगबुक खोलें →')}
               </button>
             </div>
 
@@ -673,11 +689,11 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
                 <table className="w-full text-left text-xs">
                   <thead className="text-muted-foreground border-b">
                     <tr>
-                      <th className="pb-2 font-medium">{isTe ? 'తేదీ' : 'Date'}</th>
-                      <th className="pb-2 font-medium">{isTe ? 'వివరణ' : 'Description'}</th>
-                      <th className="pb-2 font-medium">{isTe ? 'వర్గం' : 'Category'}</th>
-                      <th className="pb-2 text-right font-medium">{isTe ? 'మొత్తం' : 'Amount'}</th>
-                      <th className="pb-2 text-right font-medium">{isTe ? 'రకం' : 'Type'}</th>
+                      <th className="pb-2 font-medium">{tr('Date', 'తేదీ', 'तिथि')}</th>
+                      <th className="pb-2 font-medium">{tr('Description', 'వివరణ', 'विवरण')}</th>
+                      <th className="pb-2 font-medium">{tr('Category', 'వర్గం', 'श्रेणी')}</th>
+                      <th className="pb-2 text-right font-medium">{tr('Amount', 'మొత్తం', 'राशि')}</th>
+                      <th className="pb-2 text-right font-medium">{tr('Type', 'రకం', 'प्रकार')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -713,12 +729,12 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
           </div>
 
           <div className="pt-3 border-t mt-4 flex items-center justify-between text-xs text-muted-foreground">
-            <span>{isTe ? 'మొత్తం రికార్డులు' : 'Total recorded'}: <strong className="text-foreground">{entries.length}</strong></span>
+            <span>{tr('Total recorded', 'మొత్తం రికార్డులు', 'कुल प्रविष्टियाँ')}: <strong className="text-foreground">{entries.length}</strong></span>
             <button
               onClick={() => setActive('Digital Logbook')}
               className="text-xs font-semibold text-primary hover:underline cursor-pointer"
             >
-              {isTe ? 'అన్ని లావాదేవీలు చూడండి →' : 'View all transactions →'}
+              {tr('View all transactions →', 'అన్ని లావాదేవీలు చూడండి →', 'सभी लेन-देन देखें →')}
             </button>
           </div>
         </section>
@@ -737,11 +753,11 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
                   <Building2 className="size-4" />
                 </div>
                 <h2 className="font-semibold font-sora text-base text-foreground">
-                  {isTe ? 'ప్రభుత్వ పథకాల అవకాశాలు' : 'Eligible Credit Schemes'}
+                  {tr('Eligible Credit Schemes', 'ప్రభుత్వ పథకాల అవకాశాలు', 'पात्र सरकारी ऋण योजनाएं')}
                 </h2>
               </div>
               <span className="text-[11px] font-bold text-emerald-700 bg-emerald-500/10 px-2.5 py-0.5 rounded-full">
-                {isTe ? 'టాప్ మ్యాచ్' : 'Top Match'}
+                {tr('Top Match', 'టాప్ మ్యాచ్', 'शीर्ष मिलान')}
               </span>
             </div>
 
@@ -805,13 +821,13 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
               <div className="flex items-center gap-2">
                 <AlertTriangle className={`size-4 ${detectedRisks.length > 0 ? 'text-amber-600' : 'text-emerald-600'}`} />
                 <h2 className="font-semibold font-sora text-base text-foreground">
-                  {isTe ? 'రిస్క్ అలర్ట్స్ & సేఫ్‌గార్డ్స్' : 'Operational Risk Safeguards'}
+                  {tr('Operational Risk Safeguards', 'రిస్క్ అలర్ట్స్ & సేఫ్‌గార్డ్స్', 'जोखिम चेतावनी और सुरक्षा')}
                 </h2>
               </div>
               <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
                 detectedRisks.length > 0 ? 'bg-rose-500/10 text-rose-700' : 'bg-emerald-500/10 text-emerald-700'
               }`}>
-                {detectedRisks.length > 0 ? (isTe ? `${detectedRisks.length} కనుగొనబడ్డాయి` : `${detectedRisks.length} Detected`) : (isTe ? 'సురక్షితం' : 'All Safe')}
+                {detectedRisks.length > 0 ? tr(`${detectedRisks.length} Detected`, `${detectedRisks.length} కనుగొనబడ్డాయి`, `${detectedRisks.length} पाए गए`) : tr('All Safe', 'సురక్షితం', 'सुरक्षित')}
               </span>
             </div>
 

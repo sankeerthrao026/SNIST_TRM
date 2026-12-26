@@ -104,6 +104,9 @@ export interface BusinessCompareOption {
   assumptions: string[];
   weak_data_note: string;
   score_paise: number;
+  training_needed?: boolean;
+  training_note?: string;
+  is_existing_business?: boolean;
 }
 
 export interface BusinessCompareResponse {
@@ -121,6 +124,7 @@ export interface BusinessCompareResponse {
   synthetic: boolean;
   weak_data_note: string;
   profile_modified: boolean;
+  is_existing_business?: boolean;
 }
 
 function resolveTrivedaApiBase(): string {
@@ -146,21 +150,23 @@ function isStartOrPlanBusinessQuery(text: string): boolean {
   return (
     /\b(start|starting|begin|launch|open|plan\s+to\s+start|best\s+plan|which\s+business|compare\s+business|business\s+idea|new\s+business|business\s+plan)\b/i.test(
       lower
-    ) || /(ప్రారంభ|మొదలు|ఏ\s+వ్యాపారం|బెస్ట్\s+ప్లాన్|కొత్త\s+వ్యాపారం|పోలిక)/.test(text)
+    ) ||
+    /(ప్రారంభ|మొదలు|ఏ\s+వ్యాపారం|బెస్ట్\s+ప్లాన్|కొత్త\s+వ్యాపారం|పోలిక)/.test(text) ||
+    /(शुरू|कौन\s*सा\s*व्यापार|नया\s*व्यापार|व्यापार\s*योजना|तुलना|बेस्ट\s*प्लान)/.test(text)
   );
 }
 
 function parseYesNoReply(text: string): 'yes' | 'no' | null {
   const clean = text.toLowerCase().replace(/[.,!?'"()]/g, '').trim();
   if (
-    /^(yes|y|yeah|yep|sure|ok|okay|yes make plan|make plan|make a plan|go ahead|proceed|అవును|సరే|ప్లాన్ చేయండి)$/.test(
+    /^(yes|y|yeah|yep|sure|ok|okay|yes make plan|make plan|make a plan|go ahead|proceed|అవును|సరే|ప్లాన్ చేయండి|हां|हाँ|जी|जी हां|जी हाँ|ठीक है|योजना बनाएं|योजना बनाओ|प्लान बनाओ)$/.test(
       clean
     )
   ) {
     return 'yes';
   }
   if (
-    /^(no|n|nope|nah|no keep my choice|keep my choice|keep original|decline|skip|వద్దు|కాదు|నా ఎంపికే ఉంచండి)$/.test(
+    /^(no|n|nope|nah|no keep my choice|keep my choice|keep original|decline|skip|వద్దు|కాదు|నా ఎంపికే ఉంచండి|नहीं|नहि|नही|मेरी पसंद रखें)$/.test(
       clean
     )
   ) {
@@ -168,6 +174,117 @@ function parseYesNoReply(text: string): 'yes' | 'no' | null {
   }
   return null;
 }
+
+const COMPARE_COPY = {
+  en: {
+    comparing: 'Comparing rural business options using assumption-based benchmarks...',
+    titlePrefix: 'Top',
+    titleSuffix: 'Business Comparison',
+    estimateBadge: 'Estimate, based on assumed figures',
+    followUpDefault: 'Should I make a plan for this?',
+    yesMakePlan: 'Yes, Make Plan',
+    noKeepChoice: 'No, Keep My Choice',
+    replyHint: 'Or reply "yes" / "no" by text or voice.',
+    acceptedNote: 'Draft plan prepared for suggested business (saved profile unchanged).',
+    declinedNote: 'Continuing with your original choice.',
+    exportPdfPrefix: 'Export',
+    exportPdfSuffix: 'PDF',
+    startupCost: 'Startup Cost',
+    ownMoneyUsed: 'Own Money Used',
+    loanNeeded: 'Loan Needed',
+    monthlyEmi: 'Est. Monthly EMI',
+    perMonth: '/mo',
+    yr1: 'Yr 1 Profit',
+    yr3: 'Yr 3 Profit',
+    yr5: 'Yr 5 Profit',
+    afterEmiNote: 'after EMI',
+    breakEven: 'Break-even:',
+    monthsEst: (m: number) => `~${m} mo (est.)`,
+    notReached: 'Not reached (neg. net)',
+    trainingNeeded: 'Training needed',
+    existingBusinessNote: 'Existing business — shown as expansion option',
+    sourceLabel: 'Source:',
+    riskLevels: { LOW: 'LOW', MEDIUM: 'MEDIUM', HIGH: 'HIGH' } as Record<'LOW' | 'MEDIUM' | 'HIGH', string>,
+    acceptedChatMsg: (name: string) =>
+      `Draft Business Plan generated for ${name} and PDF export started (assumption-based estimates, not guaranteed). Your saved profile has NOT been modified.`,
+    fallbackChatMsg: (name: string) =>
+      `Local draft Business Plan is ready for ${name}. Use the Export PDF button above to download it. Your saved profile has NOT been modified.`,
+    declinedChatMsg: (name: string) =>
+      `Understood — we will keep your original choice (${name}) and continue planning from there. Your saved profile remains unchanged.`,
+  },
+  te: {
+    comparing: 'ఊహాజనిత గణాంకాల ఆధారంగా వ్యాపార ఎంపికల పోలిక జరుగుతోంది...',
+    titlePrefix: 'టాప్',
+    titleSuffix: 'వ్యాపార పోలిక',
+    estimateBadge: 'అంచనా — ఊహాజనిత గణాంకాల ఆధారంగా',
+    followUpDefault: 'దీనికి ప్లాన్ చేయాలా?',
+    yesMakePlan: 'అవును, ప్లాన్ చేయండి',
+    noKeepChoice: 'వద్దు, నా ఎంపికే ఉంచండి',
+    replyHint: 'లేదా "అవును" / "కాదు" అని టైప్ లేదా వాయిస్ ద్వారా చెప్పండి.',
+    acceptedNote: 'సూచించిన వ్యాపారానికి డ్రాఫ్ట్ ప్లాన్ సిద్ధంగా ఉంది (ప్రొఫైల్ మారలేదు).',
+    declinedNote: 'మీ అసలు ఎంపికే కొనసాగించబడుతోంది.',
+    exportPdfPrefix: '',
+    exportPdfSuffix: 'PDF డౌన్‌లోడ్',
+    startupCost: 'ప్రారంభ ఖర్చు',
+    ownMoneyUsed: 'సొంత పెట్టుబడి',
+    loanNeeded: 'అవసరమైన రుణం',
+    monthlyEmi: 'నెలవారీ EMI (అంచనా)',
+    perMonth: '/నెల',
+    yr1: '1వ సం. లాభం',
+    yr3: '3వ సం. లాభం',
+    yr5: '5వ సం. లాభం',
+    afterEmiNote: 'EMI తర్వాత',
+    breakEven: 'బ్రేక్-ఈవెన్:',
+    monthsEst: (m: number) => `~${m} నెలలు (అంచనా)`,
+    notReached: 'చేరలేదు (నష్ట సూచన)',
+    trainingNeeded: 'శిక్షణ అవసరం',
+    existingBusinessNote: 'ప్రస్తుత వ్యాపారం — విస్తరణ ఎంపికగా చూపబడింది',
+    sourceLabel: 'మూలం:',
+    riskLevels: { LOW: 'తక్కువ రిస్క్', MEDIUM: 'మధ్యస్థ రిస్క్', HIGH: 'ఎక్కువ రిస్క్' } as Record<'LOW' | 'MEDIUM' | 'HIGH', string>,
+    acceptedChatMsg: (name: string) =>
+      `${name} కోసం డ్రాఫ్ట్ బిజినెస్ ప్లాన్ రూపొందించి PDF డౌన్‌లోడ్/ప్రింట్ ప్రారంభించబడింది (అంచనా ఆధారితం, హామీ కాదు). మీ సేవ్ చేసిన ప్రొఫైల్ మార్చబడలేదు.`,
+    fallbackChatMsg: (name: string) =>
+      `${name} కోసం లోకల్ డ్రాఫ్ట్ బిజినెస్ ప్లాన్ సిద్ధంగా ఉంది. మీ సేవ్ చేసిన ప్రొఫైల్ మార్చబడలేదు.`,
+    declinedChatMsg: (name: string) =>
+      `సరే, మీ అసలు ఎంపికైన ${name} తోనే కొనసాగుదాం. మీ ప్రొఫైల్ మార్చబడలేదు.`,
+  },
+  hi: {
+    comparing: 'मानी गई संख्याओं के आधार पर व्यापार विकल्पों की तुलना हो रही है...',
+    titlePrefix: 'शीर्ष',
+    titleSuffix: 'व्यापार तुलना',
+    estimateBadge: 'अनुमान — मानी गई संख्याओं के आधार पर',
+    followUpDefault: 'क्या इसके लिए योजना बनाएं?',
+    yesMakePlan: 'हाँ, योजना बनाएं',
+    noKeepChoice: 'नहीं, मेरी पसंद रखें',
+    replyHint: 'या टेक्स्ट/आवाज़ में "हाँ" / "नहीं" बोलें।',
+    acceptedNote: 'सुझाए गए व्यापार के लिए ड्राफ्ट योजना तैयार है (प्रोफ़ाइल नहीं बदली)।',
+    declinedNote: 'आपकी मूल पसंद के साथ आगे बढ़ रहे हैं।',
+    exportPdfPrefix: '',
+    exportPdfSuffix: 'PDF डाउनलोड',
+    startupCost: 'शुरुआती लागत',
+    ownMoneyUsed: 'अपना पैसा',
+    loanNeeded: 'ज़रूरी ऋण',
+    monthlyEmi: 'अनुमानित मासिक EMI',
+    perMonth: '/माह',
+    yr1: 'वर्ष 1 लाभ',
+    yr3: 'वर्ष 3 लाभ',
+    yr5: 'वर्ष 5 लाभ',
+    afterEmiNote: 'EMI के बाद',
+    breakEven: 'ब्रेक-ईवन:',
+    monthsEst: (m: number) => `~${m} माह (अनुमान)`,
+    notReached: 'प्राप्त नहीं (ऋणात्मक)',
+    trainingNeeded: 'प्रशिक्षण आवश्यक',
+    existingBusinessNote: 'मौजूदा व्यापार — विस्तार विकल्प के रूप में दिखाया गया',
+    sourceLabel: 'स्रोत:',
+    riskLevels: { LOW: 'कम जोखिम', MEDIUM: 'मध्यम जोखिम', HIGH: 'अधिक जोखिम' } as Record<'LOW' | 'MEDIUM' | 'HIGH', string>,
+    acceptedChatMsg: (name: string) =>
+      `${name} के लिए ड्राफ्ट व्यापार योजना तैयार कर PDF प्रिंट/डाउनलोड शुरू किया गया (अनुमान आधारित, गारंटी नहीं)। आपकी सहेजी गई प्रोफ़ाइल नहीं बदली गई है।`,
+    fallbackChatMsg: (name: string) =>
+      `${name} के लिए लोकल ड्राफ्ट व्यापार योजना तैयार है। ऊपर दिए बटन से PDF निर्यात करें। आपकी प्रोफ़ाइल नहीं बदली गई है।`,
+    declinedChatMsg: (name: string) =>
+      `ठीक है — हम आपकी मूल पसंद (${name}) के साथ ही योजना जारी रखेंगे। आपकी प्रोफ़ाइल अपरिवर्तित है।`,
+  },
+} as const;
 
 function mapDomainToPlanCategory(option: BusinessCompareOption): string {
   switch (option.domain) {
@@ -284,6 +401,7 @@ export function BusinessAdvisorScreen() {
   const t = dictionary.businessAdvisor;
   const isTe = language === 'te';
   const isHi = language === 'hi';
+  const cmpCopy = isTe ? COMPARE_COPY.te : isHi ? COMPARE_COPY.hi : COMPARE_COPY.en;
 
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<BusinessAdvisorOutput | null>(null);
@@ -776,16 +894,14 @@ export function BusinessAdvisorScreen() {
         : generateUnifiedBusinessPlan(payload);
 
       setGeneratedSuggestedPlan({ plan: planData, option: suggested });
-      exportPlanToPdf(planData);
+      exportPlanToPdf(planData, language);
 
       setMessages((prev) => [
         ...prev,
         {
           id: `biz-plan-yes-${Date.now()}`,
           role: 'assistant',
-          content: isTe
-            ? `${suggested.name} కోసం డ్రాఫ్ట్ బిజినెస్ ప్లాన్ రూపొందించి PDF డౌన్‌లోడ్ ప్రారంభించబడింది (అంచనా ఆధారితం, హామీ కాదు). మీ సేవ్ చేసిన ప్రొఫైల్ మార్చబడలేదు.`
-            : `Draft Business Plan generated for ${suggested.name} and PDF export started (assumption-based estimates, not guaranteed). Your saved profile has NOT been modified.`,
+          content: cmpCopy.acceptedChatMsg(suggested.name),
           timestamp: formatTime(Date.now()),
         },
       ]);
@@ -797,9 +913,7 @@ export function BusinessAdvisorScreen() {
         {
           id: `biz-plan-fallback-${Date.now()}`,
           role: 'assistant',
-          content: isTe
-            ? `${suggested.name} కోసం లోకల్ డ్రాఫ్ట్ బిజినెస్ ప్లాన్ సిద్ధంగా ఉంది. మీ సేవ్ చేసిన ప్రొఫైల్ మార్చబడలేదు.`
-            : `Local draft Business Plan is ready for ${suggested.name}. Use the Export PDF button above to download it. Your saved profile has NOT been modified.`,
+          content: cmpCopy.fallbackChatMsg(suggested.name),
           timestamp: formatTime(Date.now()),
         },
       ]);
@@ -817,9 +931,7 @@ export function BusinessAdvisorScreen() {
       {
         id: `biz-plan-no-${Date.now()}`,
         role: 'assistant',
-        content: isTe
-          ? `సరే, మీ అసలు ఎంపికైన ${originalName} తోనే కొనసాగుదాం. మీ ప్రొఫైల్ మార్చబడలేదు.`
-          : `Understood — we will keep your original choice (${originalName}) and continue planning from there. Your saved profile remains unchanged.`,
+        content: cmpCopy.declinedChatMsg(originalName),
         timestamp: formatTime(Date.now()),
       },
     ]);
@@ -1552,11 +1664,7 @@ export function BusinessAdvisorScreen() {
                 {comparisonLoading && (
                   <div className="rounded-xl border border-primary/25 bg-primary/5 p-3 text-xs text-primary flex items-center gap-2">
                     <Loader2 className="size-3.5 animate-spin shrink-0" />
-                    <span>
-                      {isTe
-                        ? 'వ్యాపార ఎంపికల గణిత పోలిక జరుగుతోంది...'
-                        : 'Comparing rural business options using assumption-based benchmarks...'}
-                    </span>
+                    <span>{cmpCopy.comparing}</span>
                   </div>
                 )}
 
@@ -1569,20 +1677,26 @@ export function BusinessAdvisorScreen() {
                       <div className="flex items-center gap-2">
                         <Layers className="size-4 text-emerald-600 shrink-0" />
                         <h4 className="text-xs sm:text-sm font-bold font-sora text-foreground">
-                          {isTe
-                            ? `టాప్ ${businessComparison.top_options.length} వ్యాపార పోలిక`
-                            : `Top ${businessComparison.top_options.length} Business Comparison`}
+                          {cmpCopy.titlePrefix} {businessComparison.top_options.length} {cmpCopy.titleSuffix}
                         </h4>
                       </div>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {businessComparison.synthetic && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
                             <Info className="size-2.5" />
-                            Synthetic / Assumption-Based
+                            {cmpCopy.estimateBadge}
                           </span>
                         )}
                       </div>
                     </div>
+
+                    {/* Existing business / expansion notice */}
+                    {businessComparison.is_existing_business === true && (
+                      <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] font-medium text-sky-900 dark:text-sky-200 flex items-center gap-2">
+                        <Info className="size-3.5 shrink-0" />
+                        <span>{cmpCopy.existingBusinessNote}</span>
+                      </div>
+                    )}
 
                     {/* Alternative Beats Choice Banner */}
                     {businessComparison.alternative_beats_choice && businessComparison.recommendation_message && (
@@ -1591,7 +1705,7 @@ export function BusinessAdvisorScreen() {
                           {businessComparison.recommendation_message}
                         </p>
                         <p className="text-xs font-bold text-foreground">
-                          {businessComparison.follow_up_question || 'Should I make a plan for this?'}
+                          {cmpCopy.followUpDefault}
                         </p>
                         {comparisonDecision === 'idle' ? (
                           <div className="flex flex-wrap items-center gap-2">
@@ -1607,7 +1721,7 @@ export function BusinessAdvisorScreen() {
                               ) : (
                                 <CheckCircle2 className="size-3.5" />
                               )}
-                              <span>{isTe ? 'అవును, ప్లాన్ చేయండి' : 'Yes, Make Plan'}</span>
+                              <span>{cmpCopy.yesMakePlan}</span>
                             </Button>
                             <Button
                               type="button"
@@ -1617,35 +1731,32 @@ export function BusinessAdvisorScreen() {
                               onClick={handleDeclineSuggestedPlan}
                               className="h-8 text-xs font-semibold cursor-pointer"
                             >
-                              {isTe ? 'వద్దు, నా ఎంపికే ఉంచండి' : 'No, Keep My Choice'}
+                              {cmpCopy.noKeepChoice}
                             </Button>
                             <span className="text-[10px] text-muted-foreground">
-                              {isTe
-                                ? 'లేదా "yes" / "no" అని టైప్ లేదా వాయిస్ ద్వారా చెప్పండి.'
-                                : 'Or reply "yes" / "no" by text or voice.'}
+                              {cmpCopy.replyHint}
                             </span>
                           </div>
                         ) : (
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                               {comparisonDecision === 'accepted'
-                                ? isTe
-                                  ? 'సూచించిన వ్యాపారానికి డ్రాఫ్ట్ ప్లాన్ సిద్ధంగా ఉంది (ప్రొఫైల్ మారలేదు).'
-                                  : 'Draft plan prepared for suggested business (saved profile unchanged).'
-                                : isTe
-                                  ? 'మీ అసలు ఎంపికే కొనసాగించబడుతోంది.'
-                                  : 'Continuing with your original choice.'}
+                                ? cmpCopy.acceptedNote
+                                : cmpCopy.declinedNote}
                             </span>
                             {generatedSuggestedPlan && (
                               <Button
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                onClick={() => exportPlanToPdf(generatedSuggestedPlan.plan)}
+                                onClick={() => exportPlanToPdf(generatedSuggestedPlan.plan, language)}
                                 className="h-7 text-[11px] font-semibold gap-1 cursor-pointer"
                               >
                                 <Download className="size-3" />
-                                <span>Export {generatedSuggestedPlan.option.name} PDF</span>
+                                <span>
+                                  {cmpCopy.exportPdfPrefix ? `${cmpCopy.exportPdfPrefix} ` : ''}
+                                  {generatedSuggestedPlan.option.name} {cmpCopy.exportPdfSuffix}
+                                </span>
                               </Button>
                             )}
                           </div>
@@ -1683,60 +1794,84 @@ export function BusinessAdvisorScreen() {
                               <span
                                 className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-bold ${riskBadgeClass}`}
                               >
-                                {opt.risk_level}
+                                {cmpCopy.riskLevels[opt.risk_level] || opt.risk_level}
                               </span>
                             </div>
 
+                            {(opt.training_needed || opt.is_existing_business === true) && (
+                              <div className="flex flex-wrap gap-1">
+                                {opt.training_needed && (
+                                  <span className="inline-flex items-center rounded-full bg-indigo-500/15 border border-indigo-500/30 px-2 py-0.5 text-[9px] font-semibold text-indigo-800 dark:text-indigo-200">
+                                    {cmpCopy.trainingNeeded}
+                                  </span>
+                                )}
+                                {opt.is_existing_business === true && (
+                                  <span className="inline-flex items-center rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[9px] font-semibold text-sky-800 dark:text-sky-200">
+                                    {cmpCopy.existingBusinessNote}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
                             <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-border/40">
                               <div>
-                                <span className="text-[9px] text-muted-foreground block">Startup</span>
+                                <span className="text-[9px] text-muted-foreground block">{cmpCopy.startupCost}</span>
                                 <span className="font-semibold text-foreground">
                                   {formatPaiseInr(opt.startup_cost_paise)}
                                 </span>
                               </div>
                               <div>
-                                <span className="text-[9px] text-muted-foreground block">Loan Needed</span>
+                                <span className="text-[9px] text-muted-foreground block">{cmpCopy.ownMoneyUsed}</span>
+                                <span className="font-semibold text-foreground">
+                                  {formatPaiseInr(opt.margin_used_paise)}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[9px] text-muted-foreground block">{cmpCopy.loanNeeded}</span>
                                 <span className="font-semibold text-foreground">
                                   {formatPaiseInr(opt.loan_needed_paise)}
                                 </span>
                               </div>
-                              <div className="col-span-2">
+                              <div>
                                 <span className="text-[9px] text-muted-foreground block">
-                                  Est. Monthly EMI ({opt.emi_label})
+                                  {cmpCopy.monthlyEmi}
                                 </span>
                                 <span className="font-semibold text-foreground">
-                                  {formatPaiseInr(opt.monthly_emi_paise)}/mo
+                                  {formatPaiseInr(opt.monthly_emi_paise)}{cmpCopy.perMonth}
                                 </span>
                               </div>
                             </div>
 
                             <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-border/40 text-center">
                               <div className="rounded bg-background/70 px-1 py-1">
-                                <span className="text-[9px] text-muted-foreground block">Yr 1</span>
+                                <span className="text-[9px] text-muted-foreground block">{cmpCopy.yr1}</span>
                                 <span className="font-bold text-[10px] text-foreground">
                                   {formatPaiseInr(opt.profit_after_emi_year1_paise)}
                                 </span>
                               </div>
                               <div className="rounded bg-background/70 px-1 py-1">
-                                <span className="text-[9px] text-muted-foreground block">Yr 3</span>
+                                <span className="text-[9px] text-muted-foreground block">{cmpCopy.yr3}</span>
                                 <span className="font-bold text-[10px] text-foreground">
                                   {formatPaiseInr(opt.profit_after_emi_year3_paise)}
                                 </span>
                               </div>
                               <div className="rounded bg-background/70 px-1 py-1">
-                                <span className="text-[9px] text-muted-foreground block">Yr 5</span>
+                                <span className="text-[9px] text-muted-foreground block">{cmpCopy.yr5}</span>
                                 <span className="font-bold text-[10px] text-foreground">
                                   {formatPaiseInr(opt.profit_after_emi_year5_paise)}
                                 </span>
                               </div>
                             </div>
+                            <span className="text-[9px] text-muted-foreground text-center -mt-1">
+                              ({cmpCopy.afterEmiNote})
+                            </span>
 
                             <div className="flex items-center justify-between text-[10px] pt-1 border-t border-border/40">
-                              <span className="text-muted-foreground">Break-even:</span>
+                              <span className="text-muted-foreground">{cmpCopy.breakEven}</span>
                               <span className="font-semibold text-foreground">
                                 {opt.break_even_months !== null
-                                  ? `~${opt.break_even_months} mo (est.)`
-                                  : 'Not reached (neg. net)'}
+                                  ? cmpCopy.monthsEst(opt.break_even_months)
+                                  : cmpCopy.notReached}
                               </span>
                             </div>
                           </div>
@@ -1747,7 +1882,7 @@ export function BusinessAdvisorScreen() {
                     {/* Data Source, Weak Data Note & Assumptions */}
                     <div className="rounded-lg bg-muted/30 border border-border/50 p-2.5 text-[10px] text-muted-foreground space-y-1">
                       <p>
-                        <strong className="text-foreground">Source:</strong> {businessComparison.data_source}
+                        <strong className="text-foreground">{cmpCopy.sourceLabel}</strong> {businessComparison.data_source}
                       </p>
                       <p>{businessComparison.weak_data_note}</p>
                       {businessComparison.top_options[0]?.assumptions && (

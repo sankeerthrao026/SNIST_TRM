@@ -28,6 +28,7 @@ from app.services.triveda.money import (
 )
 
 _MARKET_DATA_PATH = Path(__file__).resolve().parents[4] / "data" / "market-data.json"
+_ESTIMATE_LABEL = "Estimate, based on assumed figures"
 _DATA_SOURCE_LABEL = (
     "Assumption-based reference catalog grounded in data/market-data.json & "
     "business_calculator.py (synthetic demo benchmarks; not live quotes)"
@@ -211,6 +212,72 @@ def _resolve_margin_capital_paise(profile: Dict[str, Any]) -> int:
     return paise
 
 
+def _build_margin_explanation(
+    startup_cost_paise: int,
+    available_margin_paise: int,
+    own_money_used_paise: int,
+    loan_needed_paise: int,
+) -> str:
+    startup_str = format_paise_inr(startup_cost_paise, include_paise=False)
+    avail_str = format_paise_inr(available_margin_paise, include_paise=False)
+    own_str = format_paise_inr(own_money_used_paise, include_paise=False)
+    loan_str = format_paise_inr(loan_needed_paise, include_paise=False)
+
+    if own_money_used_paise == 0:
+        return (
+            f"No own money available ({avail_str}); full startup cost of "
+            f"{startup_str} would require a loan of {loan_str}."
+        )
+    if loan_needed_paise == 0:
+        return (
+            f"Uses {own_str} of your {avail_str} available margin capital to cover "
+            f"the full {startup_str} startup cost — ₹0 loan needed and ₹0/month EMI."
+        )
+    return (
+        f"Uses all {own_str} of your available margin capital toward the "
+        f"{startup_str} startup cost; remaining {loan_str} would need a loan."
+    )
+
+
+def _extract_user_skills(profile: Dict[str, Any]) -> List[str]:
+    raw = profile.get("skills")
+    if isinstance(raw, str) and raw.strip():
+        return [s.strip() for s in raw.split(",") if s.strip()]
+    if isinstance(raw, list):
+        return [str(s).strip() for s in raw if str(s).strip()]
+    return []
+
+
+def _assess_training_fit(
+    spec_domain: str,
+    spec_name: str,
+    user_category_domain: Optional[str],
+    user_category_label: str,
+    user_skills: List[str],
+) -> tuple[bool, str]:
+    if user_category_domain and spec_domain == user_category_domain:
+        return (
+            False,
+            f"Matches your current {user_category_label} experience — no new-trade training required.",
+        )
+    for skill in user_skills:
+        skill_domain = detect_business_domain(query=skill, fallback_category="")
+        if skill_domain == spec_domain:
+            return (
+                False,
+                f"Matches your listed skills for {spec_name}.",
+            )
+    if user_category_label:
+        return (
+            True,
+            f"Training needed — differs from your current {user_category_label} experience.",
+        )
+    return (
+        True,
+        f"Training needed — verify skills/experience for {spec_name} before starting.",
+    )
+
+
 def _evaluate_category(
     spec: Dict[str, Any],
     market_data_cats: Dict[str, Any],
@@ -220,10 +287,39 @@ def _evaluate_category(
     location: str,
     interest_rate_percent: float,
     tenure_months: int,
+    existing_business_domain: Optional[str] = None,
+    user_category_domain: Optional[str] = None,
+    user_category_label: str = "",
+    user_skills: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     startup_cost_paise = ensure_int_paise(spec["startup_cost_paise"], "startup_cost_paise")
-    margin_used_paise = min(margin_capital_paise, startup_cost_paise)
-    loan_needed_paise = max(0, startup_cost_paise - margin_capital_paise)
+    own_money_used_paise = min(startup_cost_paise, margin_capital_paise)
+    loan_needed_paise = max(0, startup_cost_paise - own_money_used_paise)
+    margin_used_paise = own_money_used_paise
+    margin_explanation = _build_margin_explanation(
+        startup_cost_paise=startup_cost_paise,
+        available_margin_paise=margin_capital_paise,
+        own_money_used_paise=own_money_used_paise,
+        loan_needed_paise=loan_needed_paise,
+    )
+
+    is_existing_business = (
+        existing_business_domain is not None and spec["domain"] == existing_business_domain
+    )
+    business_mode = "expansion" if is_existing_business else "new_startup"
+    existing_business_note: Optional[str] = (
+        f"You already run {user_category_label} — shown as expansion reference, not a brand-new startup."
+        if is_existing_business
+        else None
+    )
+
+    training_needed, training_note = _assess_training_fit(
+        spec_domain=spec["domain"],
+        spec_name=spec["name"],
+        user_category_domain=user_category_domain,
+        user_category_label=user_category_label,
+        user_skills=user_skills or [],
+    )
 
     if loan_needed_paise > 0:
         emi_result = calculate_reducing_emi(
@@ -305,8 +401,10 @@ def _evaluate_category(
         "name": spec["name"],
         "scale_label": spec["scale_label"],
         "startup_cost_paise": startup_cost_paise,
+        "own_money_used_paise": own_money_used_paise,
         "margin_used_paise": margin_used_paise,
         "loan_needed_paise": loan_needed_paise,
+        "margin_explanation": margin_explanation,
         "monthly_emi_paise": monthly_emi_paise,
         "interest_rate_annual_percent": interest_rate_percent,
         "tenure_months": tenure_months,
@@ -315,6 +413,12 @@ def _evaluate_category(
             if loan_needed_paise > 0
             else "No loan needed"
         ),
+        "is_existing_business": is_existing_business,
+        "business_mode": business_mode,
+        "existing_business_note": existing_business_note,
+        "estimate_label": _ESTIMATE_LABEL,
+        "training_needed": training_needed,
+        "training_note": training_note,
         "profit_after_emi_year1_paise": profit_y1_paise,
         "profit_after_emi_year3_paise": profit_y3_paise,
         "profit_after_emi_year5_paise": profit_y5_paise,
@@ -385,18 +489,29 @@ def compare_businesses(
     interest_rate_percent = _resolve_interest_rate_percent(prof)
     tenure_months = DEFAULT_TENURE_MONTHS
 
+    user_category_label = str(prof.get("category") or "").strip()
+    user_category_domain: Optional[str] = None
+    if user_category_label:
+        cat_detected = detect_business_domain(query=user_category_label, fallback_category="")
+        if cat_detected != "general_enterprise":
+            user_category_domain = cat_detected
+
+    is_new_enterprise = prof.get("isNewEnterprise", prof.get("is_new_enterprise"))
+    existing_business_domain: Optional[str] = (
+        user_category_domain if (is_new_enterprise is False and user_category_domain) else None
+    )
+    user_skills = _extract_user_skills(prof)
+
     requested_domain: Optional[str] = None
     if requested_category and str(requested_category).strip():
         detected = detect_business_domain(
             query=str(requested_category),
-            fallback_category=str(prof.get("category") or ""),
+            fallback_category=user_category_label,
         )
         if detected != "general_enterprise":
             requested_domain = detected
-    elif prof.get("category"):
-        detected = detect_business_domain(query=str(prof["category"]), fallback_category="")
-        if detected != "general_enterprise":
-            requested_domain = detected
+    elif user_category_domain:
+        requested_domain = user_category_domain
 
     market_data_cats = _load_market_data_categories()
 
@@ -410,6 +525,10 @@ def compare_businesses(
             location=location,
             interest_rate_percent=interest_rate_percent,
             tenure_months=tenure_months,
+            existing_business_domain=existing_business_domain,
+            user_category_domain=user_category_domain,
+            user_category_label=user_category_label,
+            user_skills=user_skills,
         )
         for spec in _CATEGORY_BENCHMARKS
     ]

@@ -26,6 +26,18 @@ ANITA_PROFILE = {
     "hasActiveLoan": False,
 }
 
+# Mirrors lib/demo-session.ts PRESET_PROFILES.dairy
+ANITA_DEMO_PROFILE = {
+    "name": "Anita Sharma",
+    "businessName": "Sharma Dairy Farm",
+    "location": "Warangal, Telangana",
+    "category": "Dairy Farming",
+    "gender": "female",
+    "marginCapital": 150000,
+    "hasActiveLoan": False,
+    "isNewEnterprise": False,
+}
+
 PROFIT_GUARANTEE_PHRASES = (
     "guaranteed profit",
     "guaranteed return",
@@ -82,10 +94,14 @@ def test_anita_dairy_comparison_deterministic_math():
         _assert_strict_int(opt["profit_after_emi_year3_paise"], "profit_after_emi_year3_paise")
         _assert_strict_int(opt["profit_after_emi_year5_paise"], "profit_after_emi_year5_paise")
 
-        # Loan needed = max(0, startup - margin)
-        expected_loan = max(0, opt["startup_cost_paise"] - 5_000_000)
+        # Loan needed = max(0, startup - own_money_used)
+        expected_own = min(opt["startup_cost_paise"], 5_000_000)
+        expected_loan = max(0, opt["startup_cost_paise"] - expected_own)
+        assert opt["own_money_used_paise"] == expected_own
+        assert opt["margin_used_paise"] == expected_own
         assert opt["loan_needed_paise"] == expected_loan
-        assert opt["margin_used_paise"] == min(5_000_000, opt["startup_cost_paise"])
+        assert opt["margin_explanation"]
+        assert opt["estimate_label"] == "Estimate, based on assumed figures"
 
         # Exact EMI match with schemes_calculator.calculate_reducing_emi
         if expected_loan > 0:
@@ -189,3 +205,59 @@ def test_api_business_compare_auth_and_demo_mode(monkeypatch):
     assert data["alternative_beats_choice"] is True
     assert len(data["top_options"]) == 3
     assert data["profile_modified"] is False
+
+
+def test_anita_demo_margin_150k_existing_business_and_honest_labels():
+    result = compare_businesses(
+        profile=ANITA_DEMO_PROFILE,
+        requested_category="best plan to start a dairy farm",
+        cash_flow_monthly_paise=0,
+    )
+
+    assert result["margin_capital_paise"] == 15_000_000
+
+    dairy = result["requested_option"]
+    assert dairy is not None
+    assert dairy["domain"] == "dairy_farming"
+    assert dairy["startup_cost_paise"] == 15_000_000
+    assert dairy["own_money_used_paise"] == 15_000_000
+    assert dairy["margin_used_paise"] == 15_000_000
+    assert dairy["loan_needed_paise"] == 0
+    assert dairy["monthly_emi_paise"] == 0
+    assert "₹0 loan needed" in dairy["margin_explanation"]
+    assert dairy["is_existing_business"] is True
+    assert dairy["business_mode"] == "expansion"
+    assert dairy["existing_business_note"] is not None
+    assert "already run Dairy Farming" in dairy["existing_business_note"]
+    assert dairy["training_needed"] is False
+
+    all_options = list(result["top_options"]) + [dairy]
+    for opt in all_options:
+        assert opt["estimate_label"] == "Estimate, based on assumed figures"
+        assert opt["margin_explanation"]
+        assert isinstance(opt["training_needed"], bool)
+        assert opt["training_note"]
+
+    tailoring = next(
+        (opt for opt in result["top_options"] if opt["domain"] == "tailoring_garments"),
+        None,
+    )
+    assert tailoring is not None
+    assert tailoring["is_existing_business"] is False
+    assert tailoring["business_mode"] == "new_startup"
+    assert tailoring["training_needed"] is True
+    assert "Dairy Farming" in tailoring["training_note"]
+
+
+def test_anita_margin_50k_exact_own_money_and_loan():
+    result = compare_businesses(
+        profile={**ANITA_DEMO_PROFILE, "marginCapital": 50000},
+        requested_category="dairy",
+        cash_flow_monthly_paise=0,
+    )
+    dairy = result["requested_option"]
+    assert dairy is not None
+    assert dairy["own_money_used_paise"] == 5_000_000
+    assert dairy["loan_needed_paise"] == 10_000_000
+    assert "₹50,000" in dairy["margin_explanation"]
+    assert "₹1,00,000" in dairy["margin_explanation"]
