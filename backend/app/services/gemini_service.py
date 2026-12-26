@@ -7,11 +7,8 @@ from app.services.llm_monitor import llm_monitor
 
 class GeminiService:
     def __init__(self):
-        self.openai_api_key = settings.OPENAI_API_KEY
-        self.openai_base_url = (settings.OPENAI_BASE_URL or "https://api.openai.com/v1").rstrip("/")
-        self.openai_model = settings.OPENAI_MODEL or "gpt-4o-mini"
         self.api_key = settings.GEMINI_API_KEY
-        self.gemini_model = settings.GEMINI_MODEL or "gemini-2.5-flash"
+        self.gemini_model = settings.GEMINI_MODEL or "gemini-3.8-flash"
         self.nvidia_api_key = settings.NVIDIA_API_KEY
         self.nvidia_base_url = (settings.NVIDIA_BASE_URL or "https://integrate.api.nvidia.com/v1").rstrip("/")
         self.nvidia_model = settings.NVIDIA_MODEL or "nvidia/nemotron-3-ultra-550b-a55b"
@@ -32,83 +29,7 @@ class GeminiService:
                 self.client = None
 
     def is_available(self) -> bool:
-        return bool(self.openai_api_key or self.nvidia_api_key or (self.client and self.api_key))
-
-    def _call_gpt(
-        self,
-        system_prompt: str,
-        user_prompt: str,
-        max_tokens: int = 2048,
-        temperature: float = 0.2,
-        json_mode: bool = True,
-    ) -> Optional[str]:
-        if not self.openai_api_key:
-            return None
-        import httpx
-        candidate_models = [
-            self.openai_model,
-            "gpt-4o-mini",
-            "gpt-4o",
-            "gpt-3.5-turbo",
-        ]
-        # Deduplicate while preserving order
-        candidate_models = list(dict.fromkeys([m for m in candidate_models if m]))
-        headers = {
-            "Authorization": f"Bearer {self.openai_api_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
-        for model in candidate_models:
-            t_start = time.time()
-            llm_monitor.record_request_start("primary", model)
-            try:
-                payload = {
-                    "model": model,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "temperature": temperature,
-                    "max_tokens": max_tokens,
-                }
-                if json_mode:
-                    payload["response_format"] = {"type": "json_object"}
-                resp = httpx.post(
-                    f"{self.openai_base_url}/chat/completions",
-                    headers=headers,
-                    json=payload,
-                    timeout=httpx.Timeout(25.0, connect=5.0),
-                )
-                t_dur = (time.time() - t_start) * 1000
-                if resp.status_code == 200:
-                    data = resp.json()
-                    content = data["choices"][0]["message"]["content"]
-                    self.last_model_used = f"GPT ({model})"
-                    usage = data.get("usage") or {}
-                    llm_monitor.record_request_success(
-                        "primary",
-                        model,
-                        input_tokens=usage.get("prompt_tokens"),
-                        output_tokens=usage.get("completion_tokens"),
-                        total_tokens=usage.get("total_tokens"),
-                        latency_ms=t_dur,
-                    )
-                    print(f"[AI Advisory] Inference completed | Latency: {t_dur:.1f}ms | Status: SUCCESS")
-                    return content
-                else:
-                    err_msg = resp.text[:150]
-                    print(f"[AI Advisory] Primary request failed (HTTP {resp.status_code}) - {err_msg}")
-                    llm_monitor.record_request_failure("primary", model, f"HTTP_{resp.status_code}", err_msg, status_code=resp.status_code)
-                    if resp.status_code in (401, 402, 403, 404, 429, 503):
-                        # Fast fail on key, quota/balance, or capacity failure across all models on key
-                        break
-            except Exception as e:
-                t_dur = (time.time() - t_start) * 1000
-                print(f"[AI Advisory] Primary request timed out / exception ({e})")
-                llm_monitor.record_request_failure("primary", model, "NETWORK_EXCEPTION", str(e))
-                break
-        llm_monitor.record_fallback_activation("GPT", "secondary", "All GPT candidate models failed or timed out")
-        return None
+        return bool((self.client and self.api_key) or self.nvidia_api_key)
 
     def _call_nvidia_nim(
         self,
@@ -155,7 +76,7 @@ class GeminiService:
                 if resp.status_code == 200:
                     data = resp.json()
                     content = data["choices"][0]["message"]["content"]
-                    self.last_model_used = f"NVIDIA NIM ({model})"
+                    self.last_model_used = f"NVIDIA NIM • {model}"
                     usage = data.get("usage") or {}
                     llm_monitor.record_request_success(
                         "secondary",
@@ -178,7 +99,7 @@ class GeminiService:
                 t_dur = (time.time() - t_start) * 1000
                 print(f"[AI Advisory] Fallback request timed out / exception ({e})")
                 llm_monitor.record_request_failure("secondary", model, "NETWORK_EXCEPTION", str(e))
-        llm_monitor.record_fallback_activation("NVIDIA NIM", "gemini" if (self.client and self.api_key) else "local_fallback", "All NVIDIA candidate models failed or timed out")
+        llm_monitor.record_fallback_activation("NVIDIA NIM", "local_fallback", "All NVIDIA candidate models failed or timed out")
         return None
 
     def _call_gemini(
@@ -193,11 +114,11 @@ class GeminiService:
             return None
         from google.genai import types
         candidate_models = list(
-            dict.fromkeys([m for m in [self.gemini_model, "gemini-2.5-flash", "gemini-2.5-flash-lite"] if m])
+            dict.fromkeys([m for m in [self.gemini_model, "gemini-3.8-flash", "gemini-2.5-flash"] if m])
         )
         for model in candidate_models:
             t_start = time.time()
-            llm_monitor.record_request_start("gemini", model)
+            llm_monitor.record_request_start("primary", model)
             try:
                 config_kwargs: Dict[str, Any] = {
                     "system_instruction": system_prompt,
@@ -214,13 +135,13 @@ class GeminiService:
                 t_dur = (time.time() - t_start) * 1000
                 text = getattr(response, "text", None)
                 if text and text.strip():
-                    self.last_model_used = f"Gemini ({model})"
+                    self.last_model_used = f"Google Gemini • {model}"
                     usage_meta = getattr(response, "usage_metadata", None)
                     in_tok = getattr(usage_meta, "prompt_token_count", None) if usage_meta else None
                     out_tok = getattr(usage_meta, "candidates_token_count", None) if usage_meta else None
                     tot_tok = getattr(usage_meta, "total_token_count", None) if usage_meta else None
                     llm_monitor.record_request_success(
-                        "gemini",
+                        "primary",
                         model,
                         input_tokens=in_tok,
                         output_tokens=out_tok,
@@ -229,15 +150,19 @@ class GeminiService:
                     )
                     print(f"[AI Advisory] Gemini inference completed | Latency: {t_dur:.1f}ms | Status: SUCCESS")
                     return text
-                llm_monitor.record_request_failure("gemini", model, "EMPTY_CONTENT", "Empty response content")
+                llm_monitor.record_request_failure("primary", model, "EMPTY_CONTENT", "Empty response content")
             except Exception as e:
                 err_str = str(e)
                 print(f"[AI Advisory] Gemini request failed ({err_str[:150]})")
-                llm_monitor.record_request_failure("gemini", model, "NETWORK_EXCEPTION", err_str)
+                llm_monitor.record_request_failure("primary", model, "NETWORK_EXCEPTION", err_str)
                 lower_err = err_str.lower()
                 if any(tok in lower_err for tok in ("401", "403", "api_key", "permission", "quota", "429")):
                     break
-        llm_monitor.record_fallback_activation("Google Gemini", "local_fallback", "All Gemini candidate models failed or timed out")
+        llm_monitor.record_fallback_activation(
+            "Google Gemini",
+            "secondary" if self.nvidia_api_key else "local_fallback",
+            "All Gemini candidate models failed or timed out",
+        )
         return None
 
     def generate_grounded_advice(
@@ -355,92 +280,55 @@ Return a valid JSON object with the following structure:
   "assumptions": ["string"]
 }}"""
 
-        # 1. Primary Engine: GPT
-        if self.openai_api_key:
-            gpt_text = self._call_gpt(system_prompt, prompt, max_tokens=2048, json_mode=True)
-            if gpt_text:
-                try:
-                    import re
-                    json_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", gpt_text)
-                    raw_json = json_match.group(1).strip() if json_match else gpt_text.strip()
-                    if not raw_json.startswith("{"):
-                        brace_idx = raw_json.find("{")
-                        if brace_idx != -1:
-                            raw_json = raw_json[brace_idx:]
-                    if not raw_json.endswith("}"):
-                        last_brace = raw_json.rfind("}")
-                        if last_brace != -1:
-                            raw_json = raw_json[:last_brace+1]
-                    
-                    try:
-                        parsed = json.loads(raw_json)
-                    except Exception:
-                        sanitized = re.sub(r"[\x00-\x1F]+", lambda m: " " if m.group(0) in ("\n", "\r", "\t") else "", raw_json)
-                        sanitized = re.sub(r",\s*([\]}])", r"\1", sanitized)
-                        parsed = json.loads(sanitized)
+        # 1. Primary Engine: Google Gemini
+        if self.client and self.api_key:
+            gemini_text = self._call_gemini(system_prompt, prompt, max_tokens=2048, json_mode=True)
+            if gemini_text:
+                parsed = self._parse_advisory_json(gemini_text, "Gemini")
+                if parsed is not None:
                     return parsed
-                except Exception as e:
-                    print(f"[WARN] Failed to parse GPT advisory JSON: {e}")
 
         # 2. Secondary Fallback: NVIDIA NIM (Nemotron)
         if self.nvidia_api_key:
             nim_text = self._call_nvidia_nim(system_prompt, prompt, max_tokens=2048, json_mode=True)
             if nim_text:
-                try:
-                    import re
-                    json_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", nim_text)
-                    raw_json = json_match.group(1).strip() if json_match else nim_text.strip()
-                    if not raw_json.startswith("{"):
-                        brace_idx = raw_json.find("{")
-                        if brace_idx != -1:
-                            raw_json = raw_json[brace_idx:]
-                    if not raw_json.endswith("}"):
-                        last_brace = raw_json.rfind("}")
-                        if last_brace != -1:
-                            raw_json = raw_json[:last_brace+1]
-                    
-                    try:
-                        parsed = json.loads(raw_json)
-                    except Exception:
-                        sanitized = re.sub(r"[\x00-\x1F]+", lambda m: " " if m.group(0) in ("\n", "\r", "\t") else "", raw_json)
-                        sanitized = re.sub(r",\s*([\]}])", r"\1", sanitized)
-                        parsed = json.loads(sanitized)
+                parsed = self._parse_advisory_json(nim_text, "NVIDIA NIM")
+                if parsed is not None:
                     return parsed
-                except Exception as e:
-                    print(f"[WARN] Failed to parse advisory JSON: {e}")
 
-        # 3. Tertiary Fallback: Google Gemini
-        if self.client and self.api_key:
-            gemini_text = self._call_gemini(system_prompt, prompt, max_tokens=2048, json_mode=True)
-            if gemini_text:
-                try:
-                    import re
-                    json_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", gemini_text)
-                    raw_json = json_match.group(1).strip() if json_match else gemini_text.strip()
-                    if not raw_json.startswith("{"):
-                        brace_idx = raw_json.find("{")
-                        if brace_idx != -1:
-                            raw_json = raw_json[brace_idx:]
-                    if not raw_json.endswith("}"):
-                        last_brace = raw_json.rfind("}")
-                        if last_brace != -1:
-                            raw_json = raw_json[:last_brace+1]
-
-                    try:
-                        parsed = json.loads(raw_json)
-                    except Exception:
-                        sanitized = re.sub(r"[\x00-\x1F]+", lambda m: " " if m.group(0) in ("\n", "\r", "\t") else "", raw_json)
-                        sanitized = re.sub(r",\s*([\]}])", r"\1", sanitized)
-                        parsed = json.loads(sanitized)
-                    return parsed
-                except Exception as e:
-                    print(f"[WARN] Failed to parse Gemini advisory JSON: {e}")
-
-        # 4. Final Safety Fallback: Deterministic Grounded Engine
+        # 3. Final Safety Fallback: Deterministic Grounded Engine
         llm_monitor.record_request_start("local_fallback")
         llm_monitor.record_request_success("local_fallback", "local-dataset-synthesizer", latency_ms=0)
         print("[AI Advisory] Grounded deterministic fallback activated")
         return None
+
+    def _parse_advisory_json(self, raw_text: str, provider_label: str) -> Optional[Dict[str, Any]]:
+        try:
+            import re
+            json_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", raw_text)
+            raw_json = json_match.group(1).strip() if json_match else raw_text.strip()
+            if not raw_json.startswith("{"):
+                brace_idx = raw_json.find("{")
+                if brace_idx != -1:
+                    raw_json = raw_json[brace_idx:]
+            if not raw_json.endswith("}"):
+                last_brace = raw_json.rfind("}")
+                if last_brace != -1:
+                    raw_json = raw_json[: last_brace + 1]
+
+            try:
+                return json.loads(raw_json)
+            except Exception:
+                sanitized = re.sub(
+                    r"[\x00-\x1F]+",
+                    lambda m: " " if m.group(0) in ("\n", "\r", "\t") else "",
+                    raw_json,
+                )
+                sanitized = re.sub(r",\s*([\]}])", r"\1", sanitized)
+                return json.loads(sanitized)
+        except Exception as e:
+            print(f"[WARN] Failed to parse {provider_label} advisory JSON: {e}")
+            return None
 
     def generate_conversational_finance_reply(
         self,
@@ -538,23 +426,17 @@ CURRENT ENTREPRENEUR INQUIRY:
 {lang_instruction}
 Provide a direct, helpful, and professional conversational response (2 to 4 paragraphs) addressing the entrepreneur's question directly using the verified calculations above."""
 
-        # 1. Primary Engine: GPT
-        if self.openai_api_key:
-            gpt_text = self._call_gpt(system_prompt, prompt, max_tokens=1024, json_mode=False)
-            if gpt_text and gpt_text.strip():
-                return gpt_text.strip()
+        # 1. Primary Engine: Google Gemini
+        if self.client and self.api_key:
+            gemini_text = self._call_gemini(system_prompt, prompt, max_tokens=1024, json_mode=False)
+            if gemini_text and gemini_text.strip():
+                return gemini_text.strip()
 
         # 2. Secondary Engine: NVIDIA NIM (Nemotron)
         if self.nvidia_api_key:
             nim_text = self._call_nvidia_nim(system_prompt, prompt, max_tokens=1024, json_mode=False)
             if nim_text and nim_text.strip():
                 return nim_text.strip()
-
-        # 3. Tertiary Engine: Google Gemini
-        if self.client and self.api_key:
-            gemini_text = self._call_gemini(system_prompt, prompt, max_tokens=1024, json_mode=False)
-            if gemini_text and gemini_text.strip():
-                return gemini_text.strip()
 
         return None
 

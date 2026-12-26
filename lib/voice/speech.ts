@@ -303,7 +303,10 @@ export async function startAudioRecordingFallback(options: {
       }
 
       const data = await response.json();
-      options.onResult(data.transcript || '', data.structured);
+      if (data?.success === false || !data?.transcript?.trim()) {
+        throw new Error(data?.error || 'Server voice transcription returned no speech');
+      }
+      options.onResult(data.transcript, data.structured);
     } catch (err) {
       options.onError(err);
     }

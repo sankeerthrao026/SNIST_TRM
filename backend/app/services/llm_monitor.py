@@ -3,6 +3,8 @@ import os
 import re
 from typing import Dict, Any, Optional
 
+from app.config import settings
+
 DEFAULT_THRESHOLDS = {
     "warningRequestsThreshold": 80,
     "criticalRequestsThreshold": 100,
@@ -13,11 +15,16 @@ DEFAULT_THRESHOLDS = {
 class LLMMonitorService:
     def __init__(self):
         self.thresholds = dict(DEFAULT_THRESHOLDS)
+        gemini_key = os.getenv("GEMINI_API_KEY") or settings.GEMINI_API_KEY
+        gemini_model = os.getenv("GEMINI_MODEL") or settings.GEMINI_MODEL
+        nvidia_key = os.getenv("NVIDIA_API_KEY") or settings.NVIDIA_API_KEY
+        nvidia_model = os.getenv("NVIDIA_MODEL") or settings.NVIDIA_MODEL
+
         self.primary = {
-            "providerName": "GPT",
-            "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-            "isConfigured": bool(os.getenv("OPENAI_API_KEY")),
-            "status": "ONLINE" if bool(os.getenv("OPENAI_API_KEY")) else "UNKNOWN",
+            "providerName": "Google Gemini",
+            "model": gemini_model,
+            "isConfigured": bool(gemini_key),
+            "status": "ONLINE" if bool(gemini_key) else "UNKNOWN",
             "requestCount": 0,
             "successfulRequestCount": 0,
             "failedRequestCount": 0,
@@ -34,9 +41,9 @@ class LLMMonitorService:
         }
         self.secondary = {
             "providerName": "NVIDIA NIM",
-            "model": os.getenv("NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b"),
-            "isConfigured": bool(os.getenv("NVIDIA_API_KEY")),
-            "status": "ONLINE" if bool(os.getenv("NVIDIA_API_KEY")) else "UNKNOWN",
+            "model": nvidia_model,
+            "isConfigured": bool(nvidia_key),
+            "status": "ONLINE" if bool(nvidia_key) else "UNKNOWN",
             "requestCount": 0,
             "successfulRequestCount": 0,
             "failedRequestCount": 0,
@@ -53,9 +60,9 @@ class LLMMonitorService:
         }
         self.gemini = {
             "providerName": "Google Gemini",
-            "model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-            "isConfigured": bool(os.getenv("GEMINI_API_KEY")),
-            "status": "ONLINE" if bool(os.getenv("GEMINI_API_KEY")) else "UNKNOWN",
+            "model": gemini_model,
+            "isConfigured": bool(gemini_key),
+            "status": "ONLINE" if bool(gemini_key) else "UNKNOWN",
             "requestCount": 0,
             "successfulRequestCount": 0,
             "failedRequestCount": 0,
@@ -95,14 +102,14 @@ class LLMMonitorService:
         self.provider_reported_quota = None
 
     def _update_config(self):
-        self.primary["isConfigured"] = bool(os.getenv("OPENAI_API_KEY"))
-        self.secondary["isConfigured"] = bool(os.getenv("NVIDIA_API_KEY"))
-        self.gemini["isConfigured"] = bool(os.getenv("GEMINI_API_KEY"))
+        gemini_key = os.getenv("GEMINI_API_KEY") or settings.GEMINI_API_KEY
+        nvidia_key = os.getenv("NVIDIA_API_KEY") or settings.NVIDIA_API_KEY
+        self.primary["isConfigured"] = bool(gemini_key)
+        self.secondary["isConfigured"] = bool(nvidia_key)
+        self.gemini["isConfigured"] = bool(gemini_key)
         if not self.primary["isConfigured"] and self.secondary["isConfigured"]:
             self.active_tier = "secondary"
-        elif not self.primary["isConfigured"] and not self.secondary["isConfigured"] and self.gemini["isConfigured"]:
-            self.active_tier = "gemini"
-        elif not self.primary["isConfigured"] and not self.secondary["isConfigured"] and not self.gemini["isConfigured"]:
+        elif not self.primary["isConfigured"] and not self.secondary["isConfigured"]:
             self.active_tier = "local_fallback"
 
     def record_request_start(self, tier: str, model_name: Optional[str] = None):

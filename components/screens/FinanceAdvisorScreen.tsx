@@ -28,7 +28,16 @@ import {
   startAudioRecordingFallback,
   stopActiveSpeechRecognition,
   SpeechController,
+  getSpeechErrorMessage,
+  VoiceLanguage,
 } from '@/lib/voice/speech';
+import {
+  buildFinanceAdvisorSpeechSummary,
+  getTtsAutoPlayPreference,
+  setTtsAutoPlayPreference,
+  speakTextWithGeminiFallback,
+  stopActiveTtsPlayback,
+} from '@/lib/voice/tts';
 import {
   Calculator,
   ShieldCheck,
@@ -61,6 +70,10 @@ import {
   Star,
   ExternalLink,
   Plus,
+  Volume2,
+  VolumeX,
+  Square,
+  Loader2,
 } from 'lucide-react';
 
 export interface AdvisorChatMessage {
@@ -186,10 +199,17 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   const [inputText, setInputText] = useState<string>('');
   const [isChatLoading, setIsChatLoading] = useState<boolean>(false);
   const [isListening, setIsListening] = useState<boolean>(false);
+  const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
+  const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>(language === 'te' ? 'te' : 'en');
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [autoPlayVoice, setAutoPlayVoice] = useState<boolean>(false);
+  const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
+  const [loadingTtsMsgId, setLoadingTtsMsgId] = useState<string | null>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const voiceControllerRef = useRef<SpeechController | null>(null);
+  const activeTtsStopRef = useRef<(() => void) | null>(null);
+  const autoPlayVoiceRef = useRef<boolean>(false);
   const lastInjectedHandoffIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -245,14 +265,77 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   // Abort any active voice session when the screen unmounts so the microphone
   // is never left running in the background.
   useEffect(() => {
+    const savedAutoPlay = getTtsAutoPlayPreference();
+    setAutoPlayVoice(savedAutoPlay);
+    autoPlayVoiceRef.current = savedAutoPlay;
     return () => {
       if (voiceControllerRef.current) {
         voiceControllerRef.current.abort();
         voiceControllerRef.current = null;
       }
       stopActiveSpeechRecognition();
+      if (activeTtsStopRef.current) {
+        activeTtsStopRef.current();
+        activeTtsStopRef.current = null;
+      }
+      stopActiveTtsPlayback();
     };
   }, []);
+
+  const stopTts = () => {
+    if (activeTtsStopRef.current) {
+      activeTtsStopRef.current();
+      activeTtsStopRef.current = null;
+    }
+    stopActiveTtsPlayback();
+    setPlayingMsgId(null);
+    setLoadingTtsMsgId(null);
+  };
+
+  const toggleAutoPlayVoice = () => {
+    const next = !autoPlayVoice;
+    setAutoPlayVoice(next);
+    autoPlayVoiceRef.current = next;
+    setTtsAutoPlayPreference(next);
+    if (!next) {
+      stopTts();
+    }
+  };
+
+  const playMessageSummary = async (msg: AdvisorChatMessage) => {
+    stopTts();
+    setLoadingTtsMsgId(msg.id);
+    try {
+      const summary = buildFinanceAdvisorSpeechSummary({
+        reply: msg.content,
+        schemeName: isTe ? activeScheme.schemeNameTe : activeScheme.schemeName,
+        projectCost: finance.projectCost,
+        requiredMargin,
+        marginShortfall,
+        loanAmount: finance.loanAmount,
+        quarterlyEmi: finance.quarterlyEmi,
+        language,
+      });
+      const headers = await getClientAuthHeaders();
+      const playback = await speakTextWithGeminiFallback({
+        text: summary,
+        language,
+        headers,
+        onEnd: () => {
+          setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
+          activeTtsStopRef.current = null;
+        },
+      });
+      setLoadingTtsMsgId(null);
+      if (playback.provider !== 'text-only') {
+        activeTtsStopRef.current = playback.stop;
+        setPlayingMsgId(msg.id);
+      }
+    } catch {
+      setLoadingTtsMsgId(null);
+      setPlayingMsgId(null);
+    }
+  };
 
   // Keep the initial welcome message synced with activeScheme, language, and profile
   // as long as the user hasn't sent a custom chat message yet.
@@ -461,6 +544,9 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
       };
 
       setMessages((prev) => [...prev, aiMsg]);
+      if (autoPlayVoiceRef.current) {
+        void playMessageSummary(aiMsg);
+      }
 
       // Persist assistant message
       if (userId && convId) {
@@ -500,11 +586,19 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
     }
   };
 
-  // Voice STT input handler
+  // Keep voice language aligned with app language unless user explicitly chose Hindi
+  useEffect(() => {
+    setVoiceLanguage((prev) => (prev === 'hi' ? prev : language === 'te' ? 'te' : 'en'));
+  }, [language]);
+
+  // Voice STT input handler:
+  // 1. Record audio via MediaRecorder & transcribe on server (Groq Whisper)
+  // 2. Populate inputText and focus for user review (never auto-send)
+  // 3. Fall back to browser SpeechRecognition if MediaRecorder is unsupported or server fails
   const handleVoiceInput = async () => {
     setVoiceError(null);
 
-    // If already listening, stop recording
+    // If already listening, stop recording / recognition
     if (isListening) {
       if (voiceControllerRef.current) {
         voiceControllerRef.current.stop();
@@ -514,61 +608,23 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
       return;
     }
 
-    // Secondary fallback starter
-    const startFallback = async () => {
-      if (!isMediaRecordingSupported()) {
+    const startBrowserSpeechFallback = () => {
+      if (!isSpeechRecognitionSupported()) {
         setIsListening(false);
-        setVoiceError(
-          isTe
-            ? 'ఈ బ్రౌజర్‌లో వాయిస్ ఇన్‌పుట్ సపోర్ట్ లేదు. దయచేసి Chrome లేదా Edge ఉపయోగించండి.'
-            : 'Voice input is not supported in this browser. Please use Chrome or Edge.'
-        );
+        setVoiceError(getSpeechErrorMessage('unsupported', voiceLanguage));
         return;
       }
 
-      try {
-        setIsListening(true);
-        const fallbackRecorder = await startAudioRecordingFallback({
-          language: language as 'en' | 'te',
-          onResult: (transcribedText) => {
-            setIsListening(false);
-            voiceControllerRef.current = null;
-            if (transcribedText) {
-              setInputText(transcribedText);
-              inputRef.current?.focus();
-            }
-          },
-          onError: (err) => {
-            setIsListening(false);
-            voiceControllerRef.current = null;
-            const errMsg = err?.message || (isTe ? 'వాయిస్ రికార్డింగ్‌లో సమస్య ఏర్పడింది.' : 'Voice recording failed.');
-            setVoiceError(errMsg);
-          },
-        });
-        voiceControllerRef.current = fallbackRecorder;
-      } catch (e: any) {
-        setIsListening(false);
-        voiceControllerRef.current = null;
-        setVoiceError(e?.message || (isTe ? 'మైక్రోఫోన్ అనుమతించబడలేదు.' : 'Microphone access denied.'));
-      }
-    };
-
-    // 1. Try Web Speech API first
-    if (isSpeechRecognitionSupported()) {
-      let hasReceivedAnyResult = false;
-
       setIsListening(true);
       const controller = startSpeechListening({
-        language,
+        language: voiceLanguage,
         onInterim: (interim) => {
           if (interim) {
-            hasReceivedAnyResult = true;
             setInputText(interim);
           }
         },
         onResult: (transcript: string) => {
           if (transcript) {
-            hasReceivedAnyResult = true;
             setInputText(transcript);
           }
         },
@@ -578,24 +634,69 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
           inputRef.current?.focus();
         },
         onError: (_code, message) => {
-          if (!hasReceivedAnyResult && isMediaRecordingSupported()) {
-            startFallback();
-          } else {
-            setIsListening(false);
-            voiceControllerRef.current = null;
-            setVoiceError(message);
-          }
+          setIsListening(false);
+          voiceControllerRef.current = null;
+          setVoiceError(message);
         },
       });
 
       if (controller) {
         voiceControllerRef.current = controller;
+      } else {
+        setIsListening(false);
+      }
+    };
+
+    // 1. Primary: Browser MediaRecorder -> /api/voice/transcribe (Groq Whisper)
+    if (isMediaRecordingSupported()) {
+      try {
+        setIsListening(true);
+        const recorder = await startAudioRecordingFallback({
+          language: voiceLanguage,
+          onProcessing: () => {
+            setIsListening(false);
+            setIsTranscribing(true);
+          },
+          onResult: (transcribedText) => {
+            setIsListening(false);
+            setIsTranscribing(false);
+            voiceControllerRef.current = null;
+            if (transcribedText) {
+              setInputText(transcribedText);
+              inputRef.current?.focus();
+            }
+          },
+          onError: (err) => {
+            setIsListening(false);
+            setIsTranscribing(false);
+            voiceControllerRef.current = null;
+            const errMsg = String(err?.message || '');
+            if (/denied|not-allowed|permission/i.test(errMsg)) {
+              setVoiceError(errMsg);
+            } else if (isSpeechRecognitionSupported()) {
+              startBrowserSpeechFallback();
+            } else {
+              setVoiceError(errMsg || (isTe ? 'వాయిస్ రికార్డింగ్‌లో సమస్య ఏర్పడింది.' : 'Voice recording failed.'));
+            }
+          },
+        });
+        voiceControllerRef.current = recorder;
         return;
+      } catch (e: any) {
+        setIsListening(false);
+        setIsTranscribing(false);
+        voiceControllerRef.current = null;
+        const msg = String(e?.message || '');
+        if (/denied|not-allowed|permission/i.test(msg)) {
+          setVoiceError(msg);
+          return;
+        }
+        // Fall through to browser SpeechRecognition fallback
       }
     }
 
-    // 2. Direct fallback if Web Speech API is not supported or returned null
-    await startFallback();
+    // 2. Fallback: Browser SpeechRecognition
+    startBrowserSpeechFallback();
   };
 
   // Suggested follow-up prompt pills
@@ -909,6 +1010,20 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
               </div>
 
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleAutoPlayVoice}
+                  aria-pressed={autoPlayVoice}
+                  title={isTe ? 'వాయిస్ ఆటో-ప్లే టోగుల్' : 'Toggle automatic voice playback for replies'}
+                  className={`inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer border ${
+                    autoPlayVoice
+                      ? 'bg-primary/15 text-primary border-primary/40 font-semibold'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted border-border/60'
+                  }`}
+                >
+                  {autoPlayVoice ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
+                  <span className="hidden sm:inline">{isTe ? 'ఆటో-ప్లే' : 'Auto-play'}</span>
+                </button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -974,8 +1089,46 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
                             }`}
                             title={p}
                           >
-                            {isLiveAi ? 'Live AI' : 'Offline rules'}
+                            {isLiveAi ? (p.startsWith('Live AI') ? p : 'Live AI') : 'Offline rules'}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              playingMsgId === msg.id ? stopTts() : void playMessageSummary(msg)
+                            }
+                            disabled={loadingTtsMsgId === msg.id}
+                            title={
+                              playingMsgId === msg.id
+                                ? isTe
+                                  ? 'ఆపండి'
+                                  : 'Stop voice'
+                                : isTe
+                                  ? 'వినండి'
+                                  : 'Play summary'
+                            }
+                            className={`ml-auto inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                              playingMsgId === msg.id
+                                ? 'bg-destructive/10 text-destructive border-destructive/30 hover:bg-destructive/20'
+                                : 'bg-primary/10 text-primary border-primary/25 hover:bg-primary/20'
+                            }`}
+                          >
+                            {loadingTtsMsgId === msg.id ? (
+                              <Loader2 className="size-2.5 animate-spin" />
+                            ) : playingMsgId === msg.id ? (
+                              <Square className="size-2.5 fill-current" />
+                            ) : (
+                              <Volume2 className="size-2.5" />
+                            )}
+                            <span>
+                              {playingMsgId === msg.id
+                                ? isTe
+                                  ? 'ఆపు'
+                                  : 'Stop'
+                                : isTe
+                                  ? 'వినండి'
+                                  : 'Play'}
+                            </span>
+                          </button>
                         </div>
                       );
                     })()}
@@ -1054,13 +1207,59 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
                 variant="outline"
                 size="icon"
                 onClick={handleVoiceInput}
-                title={isListening ? (isTe ? 'వాయిస్ నిలిపివేయండి' : 'Stop listening') : (isTe ? 'వాయిస్ ద్వారా అడగండి' : 'Speak your question')}
+                disabled={isTranscribing}
+                title={
+                  isListening
+                    ? isTe
+                      ? 'వాయిస్ నిలిపివేయండి'
+                      : 'Stop recording'
+                    : isTranscribing
+                    ? isTe
+                      ? 'ట్రాన్స్క్రైబ్ అవుతోంది...'
+                      : 'Transcribing...'
+                    : isTe
+                    ? 'వాయిస్ ద్వారా అడగండి (EN / తె / हिं)'
+                    : 'Speak your question (EN / తె / हिं)'
+                }
                 className={`cursor-pointer shrink-0 transition-all ${
                   isListening ? 'bg-destructive text-destructive-foreground animate-pulse ring-2 ring-destructive/40' : ''
                 }`}
               >
                 {isListening ? <MicOff className="size-4" /> : <Mic className="size-4 text-primary" />}
               </Button>
+
+              <div
+                className="inline-flex items-center rounded-xl border bg-muted/40 p-0.5 shrink-0"
+                role="group"
+                aria-label={isTe ? 'వాయిస్ భాష' : 'Voice language'}
+              >
+                {([
+                  { code: 'en', label: 'EN' },
+                  { code: 'te', label: 'తె' },
+                  { code: 'hi', label: 'हिं' },
+                ] as const).map((opt) => (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    onClick={() => setVoiceLanguage(opt.code)}
+                    disabled={isListening || isTranscribing}
+                    className={`px-1.5 py-1 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
+                      voiceLanguage === opt.code
+                        ? 'bg-primary text-primary-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                    title={
+                      opt.code === 'en'
+                        ? 'English'
+                        : opt.code === 'te'
+                        ? 'Telugu (తెలుగు)'
+                        : 'Hindi (हिन्दी)'
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
 
               <input
                 ref={inputRef}
@@ -1070,10 +1269,16 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
                 onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
                 placeholder={
                   isListening
-                    ? (isTe ? 'వింటున్నాము... మాట్లాడండి...' : 'Listening... speak your question...')
-                    : (isTe
-                        ? 'రుణ వివరాలు, వడ్డీ లేదా బ్యాంక్ నిబంధనల గురించి అడగండి...'
-                        : 'Ask anything about your loan numbers, interest rates, or schemes...')
+                    ? isTe
+                      ? 'వింటున్నాము... మాట్లాడండి (పూర్తయ్యాక మైక్ క్లిక్ చేయండి)...'
+                      : 'Recording... speak your question, then click mic to stop...'
+                    : isTranscribing
+                    ? isTe
+                      ? 'వాయిస్ ట్రాన్స్క్రైబ్ అవుతోంది...'
+                      : 'Transcribing your voice...'
+                    : isTe
+                    ? 'రుణ వివరాలు, వడ్డీ లేదా బ్యాంక్ నిబంధనల గురించి అడగండి...'
+                    : 'Ask anything about your loan numbers, interest rates, or schemes...'
                 }
                 disabled={isChatLoading}
                 className="flex-1 rounded-xl border bg-background px-3.5 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-primary"

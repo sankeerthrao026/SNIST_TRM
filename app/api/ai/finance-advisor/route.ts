@@ -98,7 +98,7 @@ export async function POST(request: NextRequest) {
       const intentResult = classifyFinancialQueryIntent(userQuery);
       const calcResult = performQuestionSpecificCalculations(context, intentResult);
 
-      if (process.env.OPENAI_API_KEY || process.env.NVIDIA_API_KEY || process.env.GEMINI_API_KEY) {
+      if (process.env.GEMINI_API_KEY || process.env.NVIDIA_API_KEY) {
         const { systemPrompt, userPrompt } = buildDynamicAdvisorPrompt(
           context,
           intentResult,
@@ -116,7 +116,17 @@ export async function POST(request: NextRequest) {
 
           if (geminiResult.success && geminiResult.text?.trim()) {
             replyText = geminiResult.text.trim();
-            providerUsed = geminiResult.model ? `Live AI (${geminiResult.model})` : 'Live AI';
+            const providerName =
+              geminiResult.provider === 'gemini'
+                ? 'Google Gemini'
+                : geminiResult.provider === 'nvidia'
+                  ? 'NVIDIA NIM'
+                  : '';
+            providerUsed = geminiResult.model
+              ? providerName
+                ? `Live AI (${providerName} • ${geminiResult.model})`
+                : `Live AI (${geminiResult.model})`
+              : 'Live AI';
           }
         } catch (err) {
           console.warn('[FinanceAdvisor Route] Advisory call failed, proceeding with verified calculations synthesizer:', err);

@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '@/context/AppContext';
 import { useAuth } from '@/context/AuthContext';
 import { getUserConsent, revokeUserConsent } from '@/lib/consent';
+import { getTtsAutoPlayPreference, setTtsAutoPlayPreference } from '@/lib/voice/tts';
 import { Language } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { exportTransactionsToCsv, exportTransactionsToPdf } from '@/lib/export/logbook-export';
@@ -25,6 +26,7 @@ import {
   IndianRupee,
   Sun,
   Moon,
+  Volume2,
 } from 'lucide-react';
 
 export function SettingsScreen({ setActive }: { setActive?: (value: string) => void }) {
@@ -71,6 +73,7 @@ export function SettingsScreen({ setActive }: { setActive?: (value: string) => v
 
   const [savedNotificationBanner, setSavedNotificationBanner] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<string>('Just now');
+  const [ttsAutoPlay, setTtsAutoPlay] = useState<boolean>(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -80,9 +83,16 @@ export function SettingsScreen({ setActive }: { setActive?: (value: string) => v
           setNotifications(JSON.parse(stored));
         } catch {}
       }
+      setTtsAutoPlay(getTtsAutoPlayPreference());
       setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     }
   }, []);
+
+  const handleToggleTtsAutoPlay = () => {
+    const next = !ttsAutoPlay;
+    setTtsAutoPlay(next);
+    setTtsAutoPlayPreference(next);
+  };
 
   const toggleNotification = (key: keyof typeof notifications) => {
     const updated = { ...notifications, [key]: !notifications[key] };
@@ -228,6 +238,53 @@ export function SettingsScreen({ setActive }: { setActive?: (value: string) => v
               {isTe ? 'వాయిస్' : 'Voice First'}
             </button>
           </div>
+        </div>
+
+        {/* Voice Reply Auto-Play Preference */}
+        <div className="mt-4 pt-4 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Volume2 className="size-4 text-primary mt-0.5 shrink-0" />
+            <div>
+              <span className="text-xs font-semibold text-foreground block">
+                {isTe
+                  ? 'వాయిస్ సమాధానం ఆటో-ప్లే:'
+                  : isHi
+                    ? 'वॉइस उत्तर ऑटो-प्ले:'
+                    : 'Auto-play Voice Summaries:'}
+              </span>
+              <span className="text-[11px] text-muted-foreground">
+                {isTe
+                  ? 'సలహాదారు కొత్త సమాధానం ఇచ్చిన వెంటనే చిన్న వాయిస్ సారాంశాన్ని వినిపించండి'
+                  : isHi
+                    ? 'सलाहकार का नया उत्तर आने पर संक्षिप्त वॉइस सारांश अपने-आप चलाएं'
+                    : 'Automatically read a short spoken summary when a new advisor reply arrives'}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={ttsAutoPlay}
+            onClick={handleToggleTtsAutoPlay}
+            className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+              ttsAutoPlay
+                ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                : 'bg-muted/40 text-muted-foreground border-border hover:bg-muted'
+            }`}
+          >
+            {ttsAutoPlay
+              ? isTe
+                ? 'ఆన్ (Enabled)'
+                : isHi
+                  ? 'चालू (On)'
+                  : 'Enabled'
+              : isTe
+                ? 'ఆఫ్ (Off)'
+                : isHi
+                  ? 'बंद (Off)'
+                  : 'Off'}
+          </button>
         </div>
       </section>
 

@@ -122,7 +122,7 @@ async function callLlmService(
   system: string,
   userPrompt: string
 ): Promise<{ text: string; provider: string }> {
-  const hasLlm = Boolean(process.env.OPENAI_API_KEY || process.env.NVIDIA_API_KEY || process.env.GEMINI_API_KEY);
+  const hasLlm = Boolean(process.env.GEMINI_API_KEY || process.env.NVIDIA_API_KEY);
   if (hasLlm) {
     try {
       const res = await callGeminiApi({
@@ -132,7 +132,17 @@ async function callLlmService(
       });
 
       if (res.success && res.text) {
-        const providerTag = res.model ? `Live AI (${res.model})` : 'Live AI';
+        const providerName =
+          res.provider === 'gemini'
+            ? 'Google Gemini'
+            : res.provider === 'nvidia'
+              ? 'NVIDIA NIM'
+              : '';
+        const providerTag = res.model
+          ? providerName
+            ? `Live AI (${providerName} • ${res.model})`
+            : `Live AI (${res.model})`
+          : 'Live AI';
         return { text: res.text, provider: providerTag };
       }
 

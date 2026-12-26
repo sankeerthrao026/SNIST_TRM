@@ -32,80 +32,24 @@ async function runTests() {
   };
 
   try {
-    // 1. OpenAI only
+    // 1. Gemini primary (default gemini-3.8-flash) even when OPENAI_API_KEY & NVIDIA_API_KEY are set
     clearKeys();
     process.env.OPENAI_API_KEY = 'test-openai-key';
-    process.env.OPENAI_MODEL = 'gpt-4o-mini-custom';
+    process.env.NVIDIA_API_KEY = 'test-nvidia-key';
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
     recordedTimeouts = [];
-    let calledUrl = '';
-    let calledAuth = '';
+    const calledUrls: string[] = [];
+    let calledHeaders: Record<string, string> = {};
     let calledBody: any = null;
 
     globalThis.fetch = (async (url: any, init?: any) => {
-      calledUrl = String(url);
-      calledAuth = init?.headers?.Authorization || '';
-      calledBody = JSON.parse(init?.body || '{}');
-      return new Response(
-        JSON.stringify({
-          choices: [{ message: { content: 'OpenAI mocked reply' } }],
-          usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      );
-    }) as any;
-
-    const openaiRes = await callGeminiApi({ userPrompt: 'Hello', systemInstruction: 'Sys' });
-    assert.equal(openaiRes.success, true);
-    assert.equal(openaiRes.provider, 'openai');
-    assert.equal(openaiRes.model, 'gpt-4o-mini-custom');
-    assert.equal(openaiRes.text, 'OpenAI mocked reply');
-    assert.ok(calledUrl.endsWith('/chat/completions'));
-    assert.equal(calledAuth, 'Bearer test-openai-key');
-    assert.equal(calledBody.model, 'gpt-4o-mini-custom');
-    assert.ok(recordedTimeouts.includes(25000), 'Expected 25000ms timeout for OpenAI');
-
-    // 2. NVIDIA only
-    clearKeys();
-    process.env.NVIDIA_API_KEY = 'test-nvidia-key';
-    process.env.NVIDIA_MODEL = 'meta/llama-3.1-70b-instruct';
-    recordedTimeouts = [];
-
-    globalThis.fetch = (async (url: any, init?: any) => {
-      calledUrl = String(url);
-      calledAuth = init?.headers?.Authorization || '';
-      calledBody = JSON.parse(init?.body || '{}');
-      return new Response(
-        JSON.stringify({
-          choices: [{ message: { content: 'NVIDIA mocked reply' } }],
-          usage: { prompt_tokens: 12, completion_tokens: 18, total_tokens: 30 },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      );
-    }) as any;
-
-    const nvidiaRes = await callGeminiApi({ userPrompt: 'Hello', systemInstruction: 'Sys' });
-    assert.equal(nvidiaRes.success, true);
-    assert.equal(nvidiaRes.provider, 'nvidia');
-    assert.equal(nvidiaRes.model, 'meta/llama-3.1-70b-instruct');
-    assert.equal(nvidiaRes.text, 'NVIDIA mocked reply');
-    assert.ok(calledUrl.includes('integrate.api.nvidia.com/v1/chat/completions'));
-    assert.equal(calledAuth, 'Bearer test-nvidia-key');
-    assert.ok(recordedTimeouts.includes(25000), 'Expected 25000ms timeout for NVIDIA');
-
-    // 3. Gemini only (REST v1beta + x-goog-api-key)
-    clearKeys();
-    process.env.GEMINI_API_KEY = 'test-gemini-key';
-    process.env.GEMINI_MODEL = 'gemini-2.5-flash';
-    recordedTimeouts = [];
-    let calledHeaders: Record<string, string> = {};
-
-    globalThis.fetch = (async (url: any, init?: any) => {
-      calledUrl = String(url);
+      const u = String(url);
+      calledUrls.push(u);
       calledHeaders = init?.headers || {};
       calledBody = JSON.parse(init?.body || '{}');
       return new Response(
         JSON.stringify({
-          candidates: [{ content: { parts: [{ text: 'Gemini mocked reply' }] } }],
+          candidates: [{ content: { parts: [{ text: 'Gemini 3.8 mocked reply' }] } }],
           usageMetadata: { promptTokenCount: 15, candidatesTokenCount: 25, totalTokenCount: 40 },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -119,16 +63,71 @@ async function runTests() {
     });
     assert.equal(geminiRes.success, true);
     assert.equal(geminiRes.provider, 'gemini');
-    assert.equal(geminiRes.model, 'gemini-2.5-flash');
-    assert.equal(geminiRes.text, 'Gemini mocked reply');
+    assert.equal(geminiRes.model, 'gemini-3.8-flash');
+    assert.equal(geminiRes.text, 'Gemini 3.8 mocked reply');
+    assert.equal(calledUrls.length, 1);
     assert.equal(
-      calledUrl,
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'
+      calledUrls[0],
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent'
     );
     assert.equal(calledHeaders['x-goog-api-key'], 'test-gemini-key');
     assert.equal(calledBody.systemInstruction.parts[0].text, 'Sys Gemini');
     assert.equal(calledBody.generationConfig.responseMimeType, 'application/json');
     assert.ok(recordedTimeouts.includes(25000), 'Expected 25000ms timeout for Gemini');
+    assert.ok(!calledUrls.some((u) => u.includes('openai.com')), 'OpenAI must never be called');
+
+    // 2. Gemini fails -> falls back to NVIDIA NIM (and never calls OpenAI even if OPENAI_API_KEY is set)
+    clearKeys();
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    process.env.NVIDIA_API_KEY = 'test-nvidia-key';
+    process.env.NVIDIA_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b';
+    recordedTimeouts = [];
+    const fallbackUrls: string[] = [];
+    let nvidiaAuth = '';
+
+    globalThis.fetch = (async (url: any, init?: any) => {
+      const u = String(url);
+      fallbackUrls.push(u);
+      if (u.includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({ error: 'rate limit' }), { status: 429 });
+      }
+      if (u.includes('integrate.api.nvidia.com')) {
+        nvidiaAuth = init?.headers?.Authorization || '';
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: 'NVIDIA mocked reply' } }],
+            usage: { prompt_tokens: 12, completion_tokens: 18, total_tokens: 30 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected URL called: ${u}`);
+    }) as any;
+
+    const nvidiaRes = await callGeminiApi({ userPrompt: 'Hello', systemInstruction: 'Sys' });
+    assert.equal(nvidiaRes.success, true);
+    assert.equal(nvidiaRes.provider, 'nvidia');
+    assert.equal(nvidiaRes.model, 'nvidia/nemotron-3-ultra-550b-a55b');
+    assert.equal(nvidiaRes.text, 'NVIDIA mocked reply');
+    assert.equal(nvidiaAuth, 'Bearer test-nvidia-key');
+    assert.ok(fallbackUrls.some((u) => u.includes('generativelanguage.googleapis.com')));
+    assert.ok(fallbackUrls.some((u) => u.includes('integrate.api.nvidia.com/v1/chat/completions')));
+    assert.ok(!fallbackUrls.some((u) => u.includes('openai.com')), 'OpenAI must never be called');
+    assert.ok(recordedTimeouts.includes(25000), 'Expected 25000ms timeout for NVIDIA');
+
+    // 3. OpenAI key ONLY -> must NOT call OpenAI; returns clean Offline rules fallback
+    clearKeys();
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    let openaiOnlyFetchCount = 0;
+    globalThis.fetch = (async () => {
+      openaiOnlyFetchCount++;
+      throw new Error('Should not be called when only OPENAI_API_KEY is set');
+    }) as any;
+
+    const openaiIgnoredRes = await callGeminiApi({ userPrompt: 'Test' });
+    assert.equal(openaiIgnoredRes.success, false);
+    assert.equal(openaiOnlyFetchCount, 0);
 
     // 4. Missing keys -> no fetch, clean fallback
     clearKeys();
@@ -152,7 +151,7 @@ async function runTests() {
     assert.equal(errRes.success, false);
     assert.equal(errRes.text, '');
 
-    // 6. Business Advisor labeling: Live AI vs Offline rules
+    // 6. Business Advisor labeling: Live AI (Google Gemini • gemini-3.8-flash) vs Offline rules
     clearKeys();
     process.env.GEMINI_API_KEY = 'test-gemini-key';
     globalThis.fetch = (async (url: any) => {
@@ -217,11 +216,12 @@ async function runTests() {
       userQuery: 'Live AI test query unique 1',
     });
     assert.ok(
-      liveBiz.providerUsed.startsWith('Live AI'),
-      `Expected Live AI label, got: ${liveBiz.providerUsed}`
+      liveBiz.providerUsed.startsWith('Live AI (Google Gemini • gemini-3.8-flash)'),
+      `Expected Live AI (Google Gemini • gemini-3.8-flash) label, got: ${liveBiz.providerUsed}`
     );
 
     clearKeys();
+    process.env.OPENAI_API_KEY = 'test-openai-key'; // Must still use Offline rules
     const offlineBiz = await generateBusinessAnalysis({
       location: 'Warangal, Telangana',
       category: 'Dairy Farming',
@@ -234,7 +234,7 @@ async function runTests() {
       `Expected Offline rules label, got: ${offlineBiz.providerUsed}`
     );
 
-    // 7. Finance Advisor route labeling: Live AI vs Offline rules
+    // 7. Finance Advisor route labeling: Live AI (Google Gemini • gemini-3.8-flash) vs Offline rules
     clearKeys();
     process.env.GEMINI_API_KEY = 'test-gemini-key';
     globalThis.fetch = (async (url: any) => {
@@ -269,11 +269,12 @@ async function runTests() {
     const liveFinRes = await financeAdvisorPost(liveFinReq);
     const liveFinJson = await liveFinRes.json();
     assert.ok(
-      liveFinJson.providerUsed.startsWith('Live AI'),
-      `Expected Live AI label in finance route, got: ${liveFinJson.providerUsed}`
+      liveFinJson.providerUsed.startsWith('Live AI (Google Gemini • gemini-3.8-flash)'),
+      `Expected Live AI (Google Gemini • gemini-3.8-flash) label in finance route, got: ${liveFinJson.providerUsed}`
     );
 
     clearKeys();
+    process.env.OPENAI_API_KEY = 'test-openai-key'; // Must still use Offline rules
     const offlineFinReq = new NextRequest('http://localhost:3000/api/ai/finance-advisor', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

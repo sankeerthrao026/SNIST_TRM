@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ShieldCheck, Database, Smartphone, UserCheck, Languages, LogOut, ArrowRight } from 'lucide-react';
+import { ShieldCheck, Database, Smartphone, UserCheck, Cloud, Languages, LogOut, ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useApp } from '@/context/AppContext';
 import { saveUserConsent } from '@/lib/consent';
@@ -95,6 +95,20 @@ export function ConsentScreen({ userId, userEmail, onAccept, onSignOut }: Consen
           </div>
 
           <div className="rounded-xl border bg-muted/20 p-3.5 flex items-start gap-3">
+            <Cloud className="size-4 text-primary mt-0.5 shrink-0" />
+            <div>
+              <h2 className="text-xs font-bold text-foreground">
+                {isTe ? 'ఆన్‌లైన్ AI & వాయిస్ ప్రాసెసింగ్' : 'Online AI & Voice Processing'}
+              </h2>
+              <p className="mt-0.5 text-[11px] text-muted-foreground leading-relaxed">
+                {isTe
+                  ? 'ఆన్‌లైన్ AI ఫీచర్‌లను ఉపయోగించినప్పుడు, మీ వాయిస్ రికార్డింగ్‌లు మరియు వ్యాపార డేటా Groq (స్పీచ్-టు-టెక్స్ట్ ట్రాన్స్‌క్రిప్షన్ కోసం), Google Gemini (సలహా & టెక్స్ట్-టు-స్పీచ్ కోసం), మరియు NVIDIA (ఫాల్‌బ్యాక్ సలహా కోసం) కు పంపబడతాయి.'
+                  : 'When online AI features are used, your voice recordings and business data are sent to Groq (speech-to-text transcription), Google Gemini (advisory & text-to-speech), and NVIDIA (fallback advisory).'}
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border bg-muted/20 p-3.5 flex items-start gap-3">
             <UserCheck className="size-4 text-primary mt-0.5 shrink-0" />
             <div>
               <h2 className="text-xs font-bold text-foreground">
@@ -118,8 +132,8 @@ export function ConsentScreen({ userId, userEmail, onAccept, onSignOut }: Consen
           />
           <span className="text-xs font-medium text-foreground leading-relaxed">
             {isTe
-              ? 'నా వ్యాపార ప్రొఫైల్, డిజిటల్ లాగ్‌బుక్, ఖాతా మరియు AI సలహా చరిత్రను సేవ్ చేయడానికి నేను అంగీకరిస్తున్నాను.'
-              : 'I understand and consent to saving my business profile, digital logbook, Khata ledger, and AI advisory history.'}
+              ? 'నా వ్యాపార ప్రొఫైల్, డిజిటల్ లాగ్‌బుక్, ఖాతా మరియు AI సలహా చరిత్రను సేవ్ చేయడానికి, అలాగే ఆన్‌లైన్ AI ఫీచర్‌లను ఉపయోగించినప్పుడు వాయిస్ రికార్డింగ్‌లు మరియు వ్యాపార డేటాను Groq, Google మరియు NVIDIA కు పంపడానికి నేను అంగీకరిస్తున్నాను.'
+              : 'I understand and consent to saving my business profile, digital logbook, Khata ledger, and AI advisory history, and to sending voice recordings and business data to Groq, Google, and NVIDIA when using online AI features.'}
           </span>
         </label>
 

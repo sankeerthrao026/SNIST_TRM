@@ -86,10 +86,10 @@ class LLMMonitor {
   private thresholds: LocalThresholdConfig = { ...DEFAULT_THRESHOLDS };
 
   private primary: ProviderMetrics = {
-    providerName: 'GPT',
-    model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-    isConfigured: Boolean(process.env.OPENAI_API_KEY),
-    status: Boolean(process.env.OPENAI_API_KEY) ? 'ONLINE' : 'UNKNOWN',
+    providerName: 'Google Gemini',
+    model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+    isConfigured: Boolean(process.env.GEMINI_API_KEY),
+    status: Boolean(process.env.GEMINI_API_KEY) ? 'ONLINE' : 'UNKNOWN',
     requestCount: 0,
     successfulRequestCount: 0,
     failedRequestCount: 0,
@@ -127,7 +127,7 @@ class LLMMonitor {
 
   private gemini: ProviderMetrics = {
     providerName: 'Google Gemini',
-    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
     isConfigured: Boolean(process.env.GEMINI_API_KEY),
     status: Boolean(process.env.GEMINI_API_KEY) ? 'ONLINE' : 'UNKNOWN',
     requestCount: 0,
@@ -175,7 +175,7 @@ class LLMMonitor {
   public updateConfig() {
     this.primary.isConfigured = this.explicitConfig.primary !== undefined
       ? this.explicitConfig.primary
-      : Boolean(process.env.OPENAI_API_KEY);
+      : Boolean(process.env.GEMINI_API_KEY);
     this.secondary.isConfigured = this.explicitConfig.secondary !== undefined
       ? this.explicitConfig.secondary
       : Boolean(process.env.NVIDIA_API_KEY);
@@ -187,8 +187,6 @@ class LLMMonitor {
         this.activeTier = 'primary';
       } else if (this.secondary.isConfigured) {
         this.activeTier = 'secondary';
-      } else if (this.gemini.isConfigured) {
-        this.activeTier = 'gemini';
       } else {
         this.activeTier = 'local_fallback';
       }

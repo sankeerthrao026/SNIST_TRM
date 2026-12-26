@@ -2,15 +2,70 @@ import { NextRequest, NextResponse } from 'next/server';
 import { callGeminiApi } from '@/lib/ai/gemini';
 import { extractForwardAuthHeaders } from '@/lib/api/forward-headers';
 
+function audioExtensionFromMime(mimeType: string): string {
+  const base = (mimeType || '').split(';')[0].trim().toLowerCase();
+  if (base.includes('wav')) return 'wav';
+  if (base.includes('mp3') || base.includes('mpeg')) return 'mp3';
+  if (base.includes('ogg')) return 'ogg';
+  if (base.includes('mp4') || base.includes('m4a')) return 'm4a';
+  return 'webm';
+}
+
 async function transcribeWithBase64(
   audioBase64: string,
   mimeType: string,
   language: string,
   forwardHeaders: Record<string, string> = {}
 ) {
+  const lang = language === 'te' || language === 'hi' || language === 'en' ? language : 'en';
+  const groqApiKey = (process.env.GROQ_API_KEY || '').trim();
+  const groqModel = (process.env.GROQ_WHISPER_MODEL || 'whisper-large-v3-turbo').trim() || 'whisper-large-v3-turbo';
+
+  // 1. Primary: Direct Groq Whisper STT when GROQ_API_KEY is configured
+  if (groqApiKey) {
+    try {
+      const cleanBase64 = audioBase64.includes(',') ? audioBase64.split(',', 2)[1] : audioBase64;
+      const audioBuffer = Buffer.from(cleanBase64, 'base64');
+      const ext = audioExtensionFromMime(mimeType);
+      const audioBlob = new Blob([audioBuffer], { type: mimeType || 'audio/webm' });
+
+      const formData = new FormData();
+      formData.append('file', audioBlob, `audio.${ext}`);
+      formData.append('model', groqModel);
+      formData.append('language', lang);
+      formData.append('response_format', 'json');
+
+      const groqRes = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${groqApiKey}`,
+        },
+        body: formData,
+        signal: AbortSignal.timeout(20000),
+      });
+
+      if (groqRes.ok) {
+        const data = await groqRes.json();
+        const transcript = typeof data?.text === 'string' ? data.text.trim() : '';
+        if (transcript) {
+          return {
+            success: true,
+            transcript,
+            structured: null,
+            provider: `Groq Whisper (${groqModel})`,
+          };
+        }
+      } else {
+        console.warn(`[Voice STT] Groq Whisper failed with status ${groqRes.status}, falling back.`);
+      }
+    } catch (groqErr: any) {
+      console.warn('[Voice STT] Groq Whisper request error, falling back:', groqErr?.name || 'Error');
+    }
+  }
+
   const backendBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/api$/, '') || 'http://127.0.0.1:8000';
 
-  // 1. Try FastAPI STT Backend first
+  // 2. Try FastAPI STT Backend
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -18,7 +73,7 @@ async function transcribeWithBase64(
     const backendRes = await fetch(`${backendBaseUrl}/api/voice/transcribe-json`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...forwardHeaders },
-      body: JSON.stringify({ audioBase64, mimeType, language }),
+      body: JSON.stringify({ audioBase64, mimeType, language: lang }),
       signal: controller.signal,
     });
     clearTimeout(timeoutId);

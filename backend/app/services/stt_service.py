@@ -1,6 +1,8 @@
 import io
 import json
+import os
 from typing import Dict, Any, Optional
+import httpx
 from app.config import settings
 from app.services.gemini_service import gemini_service
 
@@ -41,9 +43,47 @@ class STTService:
     ) -> Dict[str, Any]:
         """
         Multilingual Speech-to-Text transcriber supporting English (en-IN), Telugu (te-IN), and Hindi (hi-IN).
-        Primary: Uses Google Gemini multimodal audio transcription (gemini-2.5-flash / gemini-1.5-flash).
-        Secondary: Optional Whisper fallback if installed.
+        Primary: Uses Groq Whisper (whisper-large-v3-turbo) when GROQ_API_KEY is configured.
+        Secondary: Google Gemini multimodal audio transcription.
+        Tertiary: Optional local Whisper fallback if installed.
         """
+        lang = language if language in ("en", "te", "hi") else "en"
+        groq_api_key = (settings.GROQ_API_KEY or os.getenv("GROQ_API_KEY", "")).strip()
+        groq_model = (
+            settings.GROQ_WHISPER_MODEL
+            or os.getenv("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo")
+        ).strip() or "whisper-large-v3-turbo"
+
+        if groq_api_key:
+            try:
+                suffix = _audio_suffix(content_type)
+                filename = f"audio{suffix if suffix != '.bin' else '.webm'}"
+                resp = httpx.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {groq_api_key}"},
+                    files={"file": (filename, audio_bytes, content_type or "audio/webm")},
+                    data={
+                        "model": groq_model,
+                        "language": lang,
+                        "response_format": "json",
+                    },
+                    timeout=20.0,
+                )
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    transcript = (payload.get("text") or "").strip()
+                    if transcript:
+                        return {
+                            "success": True,
+                            "transcript": transcript,
+                            "structured": None,
+                            "provider": f"Groq Whisper ({groq_model})",
+                        }
+                else:
+                    print(f"[WARN] Groq Whisper STT failed with status {resp.status_code}")
+            except Exception as groq_err:
+                print(f"[WARN] Groq Whisper STT error: {type(groq_err).__name__}")
+
         lang_names = {
             "te": "Telugu (తెలుగు)",
             "hi": "Hindi (हिन्दी)",
@@ -137,7 +177,7 @@ class STTService:
         return {
             "success": False,
             "transcript": "",
-            "error": "STT fallback requires GEMINI_API_KEY for audio transcription, or Web Speech API support in browser.",
+            "error": "STT fallback requires GROQ_API_KEY or GEMINI_API_KEY for audio transcription, or Web Speech API support in browser.",
         }
 
 stt_service = STTService()
