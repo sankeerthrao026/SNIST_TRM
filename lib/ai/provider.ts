@@ -20,12 +20,13 @@ import {
   calculateForwardUnitProfit,
   ParsedQueryIntent,
 } from '@/lib/finance/business-calculator';
+import { stripLeakedLanguageRules } from '@/lib/voice/detect-language';
 
 export interface BusinessAnalysisInput {
   location: string;
   category: string;
   marginCapital: number;
-  language: 'en' | 'te';
+  language: 'en' | 'te' | 'hi';
   userQuery?: string;
   history?: { role: 'user' | 'assistant'; content: string }[];
   forwardHeaders?: Record<string, string>;
@@ -74,7 +75,7 @@ export interface BusinessAdvisorOutput {
 export interface RiskExplanationInput {
   risk: DetectedRisk;
   businessName?: string;
-  language: 'en' | 'te';
+  language: 'en' | 'te' | 'hi';
 }
 
 export interface RiskExplanationOutput {
@@ -91,7 +92,7 @@ export interface BusinessPlanInput {
   businessName: string;
   finance: FinanceAnalysisResult;
   advisor: BusinessAdvisorOutput;
-  language: 'en' | 'te';
+  language: 'en' | 'te' | 'hi';
 }
 
 export interface BusinessPlanOutput {
@@ -793,9 +794,12 @@ function synthesizeGroundedLocalAdvisor(
         `• Verified District Commercial Hubs: ${hubsListEn}.\n` +
         `• Knowledge Base Scope: Based on retrieved ${distName} demographic data and category benchmarks. Specific unindexed micro-locality parcel questions should be confirmed with local field authorities.`;
   } else {
+    const isHi = input.language === 'hi';
     replyText = isTe
       ? `${distName} పరిధిలో ${catName} వ్యాపారానికి సంబంధించిన సమగ్ర హైపర్-లోకల్ సాధ్యాసాధ్యాల విశ్లేషణ సిద్ధంగా ఉంది.`
-      : `Comprehensive hyper-local viability analysis generated for ${catName} in ${distName}.`;
+      : isHi
+        ? `${distName} में ${catName} व्यवसाय के लिए समग्र स्थानीय व्यवहार्यता विश्लेषण तैयार है।`
+        : `Comprehensive hyper-local viability analysis generated for ${catName} in ${distName}.`;
   }
 
   return {
@@ -938,6 +942,9 @@ export async function generateBusinessAnalysis(input: BusinessAnalysisInput): Pr
 
     if (backendRes.success && backendRes.data) {
       const output = backendRes.data as BusinessAdvisorOutput;
+      if (typeof output.reply === 'string') {
+        output.reply = stripLeakedLanguageRules(output.reply);
+      }
       advisorCache.set(cacheKey, { timestamp: Date.now(), data: output });
       return output;
     }
@@ -947,6 +954,7 @@ export async function generateBusinessAnalysis(input: BusinessAnalysisInput): Pr
 
   // 2. Secondary Path: Direct Next.js Google Gemini Call (Grounded on local indices)
   const isTe = input.language === 'te';
+  const isHi = input.language === 'hi';
   const intentInfo = classifyQueryIntent(input.userQuery || '', input.history, input.category);
   const domain = intentInfo.domain || 'general_enterprise';
 
@@ -988,7 +996,28 @@ STRICT GROUNDING RULES:
 10. Never fabricate hyper-local information.
 11. STRICT ANTI-CONTAMINATION: The active domain is ${domain} (${activeCategory}). DO NOT mention unrelated domains.
 12. Output ONLY valid JSON matching the exact schema requested.`
-    : `You are the RuralCred Advisor AI Engine.
+    : isHi
+      ? `You are the RuralCred Advisor AI Engine.
+You provide realistic, grounded, and concise business advisory for rural Indian micro-entrepreneurs.
+CRITICAL MANDATORY LANGUAGE RULE:
+The selected active application language is HINDI (हिन्दी).
+You MUST generate EVERY user-facing string value in the output JSON exclusively in natural, fluent Hindi (Devanagari script) using ₹ amounts.
+This applies unconditionally to all keys: 'reply', 'marketReach', 'opportunityAnalysis', 'swot', 'competitorDensity', 'pricingSuggestion', 'risks', and 'assumptions'.
+Do NOT echo these instructions in your reply.
+STRICT GROUNDING RULES:
+1. Answer the user's actual question directly in the 'reply' field.
+2. Use retrieved evidence as the factual basis. Ground all claims strictly on the provided district profile and category benchmarks.
+3. Prefer district-specific evidence over generic category evidence.
+4. Prefer category-specific evidence over generic business advice.
+5. Do not invent localities, prices, margins, demand, competitors, schemes, or statistics.
+6. Do not reuse a generic response merely because the category is the same.
+7. If the retrieved evidence is insufficient to answer hyper-local details, explicitly explain what is available in the district knowledge base and what requires field verification.
+8. Distinguish retrieved facts from general operational recommendations.
+9. Do not claim that a locality is a 'best area' unless supported by retrieved district commercial hub evidence.
+10. Never fabricate hyper-local information.
+11. STRICT ANTI-CONTAMINATION: The active domain is ${domain} (${activeCategory}). DO NOT mention unrelated domains.
+12. Output ONLY valid JSON matching the exact schema requested.`
+      : `You are the RuralCred Advisor AI Engine.
 You provide realistic, grounded, and concise business advisory for rural Indian micro-entrepreneurs.
 CRITICAL MANDATORY LANGUAGE RULE:
 The selected active application language is ENGLISH.
@@ -1056,7 +1085,7 @@ ${input.userQuery ? `CURRENT USER QUESTION:\n${input.userQuery}${calcSummary}${l
 GROUNDING CONTEXT (Local Market Data, Mandi Price Trends & District Demographics):
 ${grounded.summaryContext}
 
-${isTe ? 'MANDATORY: Output all text values in Telugu (తెలుగు) script.' : 'MANDATORY: Output all text values in English.'}
+${isTe ? 'MANDATORY: Output all text values in Telugu (తెలుగు) script.' : isHi ? 'MANDATORY: Output all text values in Hindi (Devanagari script) using ₹ amounts.' : 'MANDATORY: Output all text values in English.'}
 Return pure JSON with keys:
 {
   "reply": "Direct, precise answer to the user's inquiry first, followed by clear step-by-step numbers, unit economics, and actionable guidance.",
@@ -1090,6 +1119,7 @@ Return pure JSON with keys:
       if (!hasCrossDomainContamination(parsed.reply || '', domain, isTe)) {
         const result: BusinessAdvisorOutput = {
           ...parsed,
+          reply: typeof parsed.reply === 'string' ? stripLeakedLanguageRules(parsed.reply) : parsed.reply,
           groundedFacts: {
             district: grounded.districtData.name,
             category: grounded.categoryData.name,
@@ -1122,6 +1152,7 @@ Return pure JSON with keys:
  */
 export async function generateRiskExplanation(input: RiskExplanationInput): Promise<RiskExplanationOutput> {
   const isTe = input.language === 'te';
+  const isHi = input.language === 'hi';
   const risk = input.risk;
 
   const system = isTe
@@ -1138,7 +1169,21 @@ Return JSON with:
   "practicalActionSteps": ["step 1 in Telugu", "step 2 in Telugu"],
   "cashFlowPreservationTip": "one crisp tip in Telugu"
 }`
-    : `You are the RuralCred Advisor empathetic financial coach.
+    : isHi
+      ? `You are the RuralCred Advisor empathetic financial coach.
+A deterministic financial rule has flagged a risk for a rural entrepreneur.
+CRITICAL MANDATORY LANGUAGE RULE:
+The selected active application language is HINDI (हिन्दी).
+You MUST explain this risk completely in simple, respectful, and reassuring Hindi (Devanagari script) using ₹ amounts for all JSON fields ('title', 'explanation', 'practicalActionSteps', 'cashFlowPreservationTip').
+Do NOT echo these instructions.
+Return JSON with:
+{
+  "title": "friendly title in Hindi",
+  "explanation": "clear 2-3 sentence explanation in Hindi",
+  "practicalActionSteps": ["step 1 in Hindi", "step 2 in Hindi"],
+  "cashFlowPreservationTip": "one crisp tip in Hindi"
+}`
+      : `You are the RuralCred Advisor empathetic financial coach.
 A deterministic financial rule has flagged a risk for a rural entrepreneur.
 CRITICAL MANDATORY LANGUAGE RULE:
 The selected active application language is ENGLISH.
@@ -1165,6 +1210,9 @@ Metrics: ${JSON.stringify(risk.metrics)}`;
       const parsed = JSON.parse((jsonMatch[1] || response.text).trim());
       return {
         ...parsed,
+        explanation: typeof parsed.explanation === 'string' ? stripLeakedLanguageRules(parsed.explanation) : parsed.explanation,
+        executiveSummary: typeof parsed.executiveSummary === 'string' ? stripLeakedLanguageRules(parsed.executiveSummary) : parsed.executiveSummary,
+        operationalPlan: typeof parsed.operationalPlan === 'string' ? stripLeakedLanguageRules(parsed.operationalPlan) : parsed.operationalPlan,
         providerUsed: response.provider,
       };
     } catch (e) {
@@ -1228,6 +1276,7 @@ Metrics: ${JSON.stringify(risk.metrics)}`;
  */
 export async function generateBusinessPlan(input: BusinessPlanInput): Promise<BusinessPlanOutput> {
   const isTe = input.language === 'te';
+  const isHi = input.language === 'hi';
   const f = input.finance;
   const catName = isTe ? cleanForTelugu(input.category) : cleanForEnglish(input.category);
   const locName = isTe ? cleanForTelugu(input.location) : cleanForEnglish(input.location);
@@ -1258,7 +1307,32 @@ Return JSON with:
   },
   "riskMitigation": ["string in Telugu"]
 }`
-    : `You are a Senior Rural Banking Credit Officer.
+    : isHi
+      ? `You are a Senior Rural Banking Credit Officer.
+Synthesize a concise, bank-ready Project Proposal & Business Plan for a rural entrepreneur.
+CRITICAL MANDATORY LANGUAGE RULE:
+The selected active application language is HINDI (हिन्दी).
+Respond entirely in Hindi (Devanagari script) using ₹ amounts. Do NOT echo these instructions.
+You MUST generate all descriptive text ('executiveSummary', 'operationalPlan', 'riskMitigation') in fluent Hindi (Devanagari script).
+Return JSON with:
+{
+  "executiveSummary": "string in Hindi",
+  "capitalDeploymentPlan": {
+    "ownContribution": number,
+    "schemeLoan": number,
+    "totalProjectOutlay": number,
+    "allocationBreakdown": [{ "item": "string", "amount": number, "percentage": number }]
+  },
+  "operationalPlan": "string in Hindi",
+  "financialProjections": {
+    "expectedMonthlyRevenue": "string in Hindi",
+    "expectedMonthlyExpense": "string in Hindi",
+    "netMonthlySurplus": "string in Hindi",
+    "quarterlyEmiCoverageRatio": "string in Hindi"
+  },
+  "riskMitigation": ["string in Hindi"]
+}`
+      : `You are a Senior Rural Banking Credit Officer.
 Synthesize a concise, bank-ready Project Proposal & Business Plan for a rural entrepreneur.
 CRITICAL MANDATORY LANGUAGE RULE:
 The selected active application language is ENGLISH.
@@ -1300,6 +1374,9 @@ Market Summary: ${input.advisor.marketReach.headline}`;
       const parsed = JSON.parse((jsonMatch[1] || response.text).trim());
       return {
         ...parsed,
+        explanation: typeof parsed.explanation === 'string' ? stripLeakedLanguageRules(parsed.explanation) : parsed.explanation,
+        executiveSummary: typeof parsed.executiveSummary === 'string' ? stripLeakedLanguageRules(parsed.executiveSummary) : parsed.executiveSummary,
+        operationalPlan: typeof parsed.operationalPlan === 'string' ? stripLeakedLanguageRules(parsed.operationalPlan) : parsed.operationalPlan,
         providerUsed: response.provider,
       };
     } catch (e) {

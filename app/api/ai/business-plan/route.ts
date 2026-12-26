@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateUnifiedBusinessPlan, BusinessPlanRequest } from '@/lib/finance/plan';
 import { extractForwardAuthHeaders } from '@/lib/api/forward-headers';
+import { resolveReplyLanguage } from '@/lib/voice/detect-language';
 
 export async function POST(request: NextRequest) {
   try {
@@ -30,6 +31,11 @@ export async function POST(request: NextRequest) {
     const resolvedProjectCost = projectCost || (finance?.projectCost ?? resolvedMargin / 0.1);
     const resolvedLoanAmount = loanAmount || (finance?.loanAmount ?? resolvedProjectCost - resolvedMargin);
 
+    const resolvedLang = resolveReplyLanguage(
+      typeof businessAdvisorSummary === 'string' ? businessAdvisorSummary : undefined,
+      language
+    );
+
     const planReq: BusinessPlanRequest = {
       entrepreneurName: entrepreneurName || 'Rural Entrepreneur',
       businessName: businessName || 'Rural Micro Enterprise',
@@ -45,7 +51,7 @@ export async function POST(request: NextRequest) {
       monthlyRevenueEstimate,
       monthlyExpenseEstimate,
       businessAdvisorSummary: businessAdvisorSummary || advisor?.marketReach?.headline,
-      language: language === 'te' ? 'te' : 'en',
+      language: resolvedLang as 'en' | 'te',
       hasUdyamRegistration: hasUdyamRegistration ?? false,
     };
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateBusinessAnalysis } from '@/lib/ai/provider';
 import { extractForwardAuthHeaders } from '@/lib/api/forward-headers';
+import { resolveReplyLanguage } from '@/lib/voice/detect-language';
 
 export async function POST(request: NextRequest) {
   try {
@@ -14,12 +15,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const queryText = typeof userQuery === 'string' ? userQuery : undefined;
+    const replyLang = resolveReplyLanguage(queryText, language);
+
     const result = await generateBusinessAnalysis({
       location,
       category,
       marginCapital: Number(marginCapital) || 100000,
-      language: language === 'te' ? 'te' : 'en',
-      userQuery: typeof userQuery === 'string' ? userQuery : undefined,
+      language: replyLang,
+      userQuery: queryText,
       history: Array.isArray(history) ? history : undefined,
       forwardHeaders: extractForwardAuthHeaders(request.headers),
     });

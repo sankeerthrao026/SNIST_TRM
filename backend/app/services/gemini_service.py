@@ -4,6 +4,7 @@ import time
 from typing import Dict, Any, Optional
 from app.config import settings
 from app.services.llm_monitor import llm_monitor
+from app.services.triveda.lang_detect import normalize_language, strip_leaked_language_rules
 
 class GeminiService:
     def __init__(self):
@@ -229,35 +230,45 @@ class GeminiService:
         if not self.is_available():
             return None
 
-        is_te = language == "te"
-        if is_te:
-            system_prompt = """You are the RuralCred Advisor AI Engine.
-You provide realistic, grounded, and concise business advisory for rural Indian micro-entrepreneurs.
-CRITICAL MANDATORY LANGUAGE RULE:
-The selected active application language is TELUGU (తెలుగు).
-Respond entirely in Telugu. Do not include Hindi. Use Telugu as the primary language throughout the answer.
-You MUST generate EVERY user-facing string value in the output JSON exclusively in natural, fluent Telugu (తెలుగు) script.
-This applies unconditionally to all keys: 'reply', 'marketReach', 'opportunityAnalysis', 'swot', 'competitorDensity', 'pricingSuggestion', 'risks', and 'assumptions'.
-STRICT GROUNDING RULES:
-1. Answer the user's actual question directly in the 'reply' field.
-2. Use retrieved context from ChromaDB as the factual basis.
-3. Prefer district-specific evidence over generic category evidence.
-4. Prefer category-specific evidence over generic business advice.
-5. Do not invent localities, prices, margins, demand, competitors, schemes, or statistics.
-6. Do not reuse a generic response merely because the category is the same.
-7. If the retrieved evidence is insufficient to answer hyper-local details, explicitly explain what is available in the district knowledge base and what requires field verification.
-8. Distinguish retrieved facts from general operational recommendations.
-9. Do not claim that a locality is a 'best area' unless supported by retrieved district commercial hub evidence.
-10. Never fabricate hyper-local information.
-11. STRICT ANTI-CONTAMINATION: Focus 100% on the active domain. Do NOT mention unrelated domains.
-12. Output valid JSON matching the exact schema requested without altering JSON keys."""
+        lang = normalize_language(language)
+        if lang == "te":
+            lang_name = "Telugu (తెలుగు)"
+            lang_rule = (
+                "Respond entirely in natural, fluent Telugu script (తెలుగు) with ₹ amounts and standard numbers. "
+                "Write every user-facing JSON value ('reply', 'marketReach', 'opportunityAnalysis', 'swot', "
+                "'competitorDensity', 'pricingSuggestion', 'risks', 'assumptions') in Telugu."
+            )
+            lang_directive = (
+                "Reply language: Telugu (తెలుగు). Write all user-facing values in natural Telugu script "
+                "with ₹ amounts and numbers in standard form."
+            )
+        elif lang == "hi":
+            lang_name = "Hindi (हिन्दी)"
+            lang_rule = (
+                "Respond entirely in natural, fluent Hindi Devanagari script (हिन्दी) with ₹ amounts and standard numbers. "
+                "Write every user-facing JSON value ('reply', 'marketReach', 'opportunityAnalysis', 'swot', "
+                "'competitorDensity', 'pricingSuggestion', 'risks', 'assumptions') in Hindi."
+            )
+            lang_directive = (
+                "Reply language: Hindi (हिन्दी). Write all user-facing values in natural Hindi Devanagari script "
+                "with ₹ amounts and numbers in standard form."
+            )
         else:
-            system_prompt = """You are the RuralCred Advisor AI Engine.
+            lang_name = "English"
+            lang_rule = (
+                "Respond entirely in clear, simple English with ₹ amounts and standard numbers. "
+                "Write every user-facing JSON value ('reply', 'marketReach', 'opportunityAnalysis', 'swot', "
+                "'competitorDensity', 'pricingSuggestion', 'risks', 'assumptions') in English."
+            )
+            lang_directive = (
+                "Reply language: English. Write all user-facing values in clear, simple English "
+                "with ₹ amounts and numbers in standard form."
+            )
+
+        system_prompt = f"""You are the RuralCred Advisor AI Engine.
 You provide realistic, grounded, and concise business advisory for rural Indian micro-entrepreneurs.
-CRITICAL MANDATORY LANGUAGE RULE:
-The selected active application language is ENGLISH.
-Respond entirely in English. Do not include Telugu, Hindi, or any other regional-language translations.
-You MUST generate EVERY user-facing string value in the output JSON in clear, simple Indian English.
+Active reply language: {lang_name}.
+{lang_rule}
 STRICT GROUNDING RULES:
 1. Answer the user's actual question directly in the 'reply' field.
 2. Use retrieved context from ChromaDB as the factual basis.
@@ -281,12 +292,6 @@ STRICT GROUNDING RULES:
                 speaker = "Entrepreneur" if role_val == "user" else "Advisor"
                 formatted_turns.append(f"{speaker}: {content_val}")
             history_text = "CONVERSATION HISTORY (RECENT TURNS):\n" + "\n".join(formatted_turns) + "\n\n"
-
-        lang_directive = (
-            "MANDATORY: Respond entirely in Telugu. Do not include Hindi. Use Telugu as the primary language throughout the answer. Keep technical names, proper nouns, numbers, currency values, and unavoidable technical terminology in their standard form where appropriate."
-            if is_te
-            else "MANDATORY: Respond entirely in English. Do not include Telugu, Hindi, or any other regional-language translations. Do not provide bilingual terminology. Answer the user's question directly and completely in English."
-        )
 
         triveda_block = ""
         if triveda_context and triveda_context.strip():
@@ -344,7 +349,7 @@ Return a valid JSON object with the following structure:
             if gemini_text:
                 parsed = self._parse_advisory_json(gemini_text, "Gemini")
                 if parsed is not None:
-                    return parsed
+                    return self._sanitize_advisory_payload(parsed)
 
         # 2. Secondary Fallback: NVIDIA NIM (Nemotron)
         if self.nvidia_api_key:
@@ -352,7 +357,7 @@ Return a valid JSON object with the following structure:
             if nim_text:
                 parsed = self._parse_advisory_json(nim_text, "NVIDIA NIM")
                 if parsed is not None:
-                    return parsed
+                    return self._sanitize_advisory_payload(parsed)
 
         # 3. Final Safety Fallback: Deterministic Grounded Engine
         self._record_all_providers_failed()
@@ -360,6 +365,15 @@ Return a valid JSON object with the following structure:
         llm_monitor.record_request_success("local_fallback", "local-dataset-synthesizer", latency_ms=0)
         print(f"[AI Advisory] Grounded deterministic fallback activated ({self.last_failure_reason})")
         return None
+
+    def _sanitize_advisory_payload(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return strip_leaked_language_rules(value)
+        if isinstance(value, list):
+            return [self._sanitize_advisory_payload(item) for item in value]
+        if isinstance(value, dict):
+            return {k: self._sanitize_advisory_payload(v) for k, v in value.items()}
+        return value
 
     def _parse_advisory_json(self, raw_text: str, provider_label: str) -> Optional[Dict[str, Any]]:
         try:
@@ -405,33 +419,35 @@ Return a valid JSON object with the following structure:
         if not self.is_available():
             return None
 
-        is_te = language == "te"
-        if is_te:
-            system_prompt = """You are the RuralCred AI Loan & Finance Advisor.
-You converse with rural Indian micro-entrepreneurs in supportive, respectful, and practical language.
-CRITICAL MANDATORY LANGUAGE RULE:
-The selected active application language is TELUGU (తెలుగు).
-Respond entirely in Telugu. Do not include Hindi. Use Telugu as the primary language throughout the answer. Keep technical names, proper nouns, numbers, currency values, and unavoidable technical terminology in their standard form where appropriate.
-You MUST generate your entire conversational response in natural, fluent Telugu (తెలుగు) script.
-STRICT RULES:
-1. Do NOT write in English. Do NOT provide bilingual text.
-2. Even if the user inquiry or loan context is in English, your response MUST be in pure Telugu script.
-3. NEVER alter, hallucinate, or recalculate the verified loan numbers provided in the LOAN SUMMARY below (these are calculated deterministically by our banking engine).
-4. Directly answer the entrepreneur's question or follow-up, referencing their exact loan amount, EMI, working capital split, or seasonal moratorium where appropriate.
-5. Tailor your explanation to their demographic profile (e.g. woman entrepreneur, SC/ST/OBC category, rural location)."""
+        lang = normalize_language(language)
+        if lang == "te":
+            lang_name = "Telugu (తెలుగు)"
+            lang_instruction = (
+                "Reply language: Telugu (తెలుగు). Write the entire response in natural Telugu script "
+                "with ₹ amounts and standard numbers."
+            )
+        elif lang == "hi":
+            lang_name = "Hindi (हिन्दी)"
+            lang_instruction = (
+                "Reply language: Hindi (हिन्दी). Write the entire response in natural Hindi Devanagari script "
+                "with ₹ amounts and standard numbers."
+            )
         else:
-            system_prompt = """You are the RuralCred AI Loan & Finance Advisor.
+            lang_name = "English"
+            lang_instruction = (
+                "Reply language: English. Write the entire response in clear, simple English "
+                "with ₹ amounts and standard numbers."
+            )
+
+        system_prompt = f"""You are the RuralCred AI Loan & Finance Advisor.
 You converse with rural Indian micro-entrepreneurs in supportive, respectful, and practical language.
-CRITICAL MANDATORY LANGUAGE RULE:
-The selected active application language is ENGLISH.
-Respond entirely in English. Do not include Telugu, Hindi, or any other regional-language translations. Do not provide bilingual terminology. Answer the user's question directly and completely in English.
-You MUST generate your entire conversational response in clear, simple English.
+Active reply language: {lang_name}.
+{lang_instruction}
 STRICT RULES:
-1. Output pure English with clear financial terminology. Do NOT generate Telugu, Hindi, or bilingual terms.
-2. Even if the user inquiry is in Telugu script, your response MUST be in English.
-3. NEVER alter, hallucinate, or recalculate the verified loan numbers provided in the LOAN SUMMARY below (these are calculated deterministically by our banking engine).
-4. Directly answer the entrepreneur's question or follow-up, referencing their exact loan amount, EMI, working capital split, or seasonal moratorium where appropriate.
-5. Tailor your explanation to their demographic profile (e.g. woman entrepreneur, SC/ST/OBC category, rural location)."""
+1. Keep the entire conversational reply in {lang_name}, even if the loan context or inquiry uses another script.
+2. NEVER alter, hallucinate, or recalculate the verified loan numbers provided in the LOAN SUMMARY below (these are calculated deterministically by our banking engine).
+3. Directly answer the entrepreneur's question or follow-up, referencing their exact loan amount, EMI, working capital split, or seasonal moratorium where appropriate.
+4. Tailor your explanation to their demographic profile (e.g. woman entrepreneur, SC/ST/OBC category, rural location)."""
 
         history_text = ""
         if history and len(history) > 0:
@@ -442,12 +458,6 @@ STRICT RULES:
                 speaker = "Entrepreneur" if role_val == "user" else "Loan Advisor"
                 formatted_turns.append(f"{speaker}: {content_val}")
             history_text = "PREVIOUS CONVERSATION:\n" + "\n".join(formatted_turns) + "\n\n"
-
-        lang_instruction = (
-            "MANDATORY: Respond entirely in Telugu. Do not include Hindi. Use Telugu as the primary language throughout the answer. Keep technical names, proper nouns, numbers, currency values, and unavoidable technical terminology in their standard form where appropriate."
-            if is_te
-            else "MANDATORY: Respond entirely in English. Do not include Telugu, Hindi, or any other regional-language translations. Do not provide bilingual terminology. Answer the user's question directly and completely in English."
-        )
 
         effective_triveda = (triveda_context or loan_context.get("trivedaContext") or "").strip()
         triveda_block = ""
@@ -500,13 +510,13 @@ Provide a direct, helpful, and professional conversational response (2 to 4 para
         if self.client and self.api_key:
             gemini_text = self._call_gemini(system_prompt, prompt, max_tokens=1024, json_mode=False)
             if gemini_text and gemini_text.strip():
-                return gemini_text.strip()
+                return strip_leaked_language_rules(gemini_text.strip())
 
         # 2. Secondary Engine: NVIDIA NIM (Nemotron)
         if self.nvidia_api_key:
             nim_text = self._call_nvidia_nim(system_prompt, prompt, max_tokens=1024, json_mode=False)
             if nim_text and nim_text.strip():
-                return nim_text.strip()
+                return strip_leaked_language_rules(nim_text.strip())
 
         self._record_all_providers_failed()
         return None

@@ -34,6 +34,12 @@ import {
   VoiceLanguage,
 } from '@/lib/voice/speech';
 import {
+  isExplainPlanQuery,
+  normalizeLanguage,
+  resolveReplyLanguage,
+  stripLeakedLanguageRules,
+} from '@/lib/voice/detect-language';
+import {
   buildFinanceAdvisorSpeechSummary,
   getTtsAutoPlayPreference,
   NO_VOICE_HONEST_MESSAGE,
@@ -97,6 +103,7 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   const {
     finance,
     language,
+    setLanguage,
     dictionary,
     profile,
     updateProfile,
@@ -208,7 +215,7 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
   const [isChatLoading, setIsChatLoading] = useState<boolean>(false);
   const [isListening, setIsListening] = useState<boolean>(false);
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
-  const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>(language === 'te' ? 'te' : 'en');
+  const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>(normalizeLanguage(language));
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [autoPlayVoice, setAutoPlayVoice] = useState<boolean>(true);
   const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
@@ -341,20 +348,22 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
     setTtsState('loading');
     setTtsNotice(null);
     try {
+      const replyLang = resolveReplyLanguage(msg.content, language);
+      const cleanReply = stripLeakedLanguageRules(msg.content);
       const summary = buildFinanceAdvisorSpeechSummary({
-        reply: msg.content,
+        reply: cleanReply,
         schemeName: isTe ? activeScheme.schemeNameTe : activeScheme.schemeName,
         projectCost: finance.projectCost,
         requiredMargin,
         marginShortfall,
         loanAmount: finance.loanAmount,
         quarterlyEmi: finance.quarterlyEmi,
-        language,
+        language: replyLang,
       });
       const headers = await getClientAuthHeaders();
       const playback = await speakTextWithGeminiFallback({
         text: summary,
-        language,
+        language: replyLang,
         headers,
         onStateChange: (nextState, detail) => {
           setTtsState(nextState);
@@ -536,6 +545,37 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
 
     setInputText('');
 
+    // Handle requests to explain the entire business plan cleanly
+    if (isExplainPlanQuery(query)) {
+      const replyLang = resolveReplyLanguage(query, language);
+      const userPlanMsg: AdvisorChatMessage = {
+        id: `user-plan-${Date.now()}`,
+        role: 'user',
+        content: query,
+        timestamp: formatTime(),
+      };
+      const planHint =
+        replyLang === 'te'
+          ? 'మీ పూర్తి బిజినెస్ ప్లాన్‌ను చూడటానికి **Business Plan** ట్యాబ్‌ను తెరవండి — అక్కడ మీ లోన్, మార్జిన్, EMI షెడ్యూల్ మరియు ప్రభుత్వ పథకాల వివరాలు అన్నీ ఒకే చోట అందుబాటులో ఉంటాయి.'
+          : replyLang === 'hi'
+            ? 'अपनी पूरी व्यापार योजना देखने के लिए **Business Plan** टैब खोलें — वहाँ आपका ऋण, मार्जिन, EMI अनुसूची और सरकारी योजनाओं का विवरण एक साथ उपलब्ध है।'
+            : 'Open the **Business Plan** tab to review your full bank-ready plan — including loan breakdown, margin, EMI schedule, and eligible schemes in one place.';
+      const hintMsg: AdvisorChatMessage = {
+        id: `ai-plan-hint-${Date.now()}`,
+        role: 'assistant',
+        content: planHint,
+        timestamp: formatTime(),
+      };
+      setMessages((prev) => [...prev, userPlanMsg, hintMsg]);
+      if (setActive) {
+        setActive('plan');
+      }
+      if (autoPlayVoiceRef.current) {
+        void playMessageSummary(hintMsg);
+      }
+      return;
+    }
+
     let convId = activeConversationId;
     const isNewConv = !convId;
     if (!convId) {
@@ -585,6 +625,7 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
         content: m.content,
       }));
 
+      const replyLang = resolveReplyLanguage(query, language);
       const authHeaders = await getClientAuthHeaders(user?.id, { 'Content-Type': 'application/json' });
       const res = await fetch('/api/ai/finance-advisor', {
         method: 'POST',
@@ -601,7 +642,7 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
           workingCapitalRatio: customWcRatio !== null ? customWcRatio : undefined,
           userQuery: query,
           history: historyPayload,
-          language,
+          language: replyLang,
           profile: {
             name: profile.name,
             businessName: profile.businessName,
@@ -627,12 +668,13 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
       if (!res.ok) throw new Error('Advisor request failed');
 
       const data: FinanceAdviceResponse = await res.json();
-      setAdviceData(data);
+      const cleanedReply = stripLeakedLanguageRules(data.reply || '');
+      setAdviceData({ ...data, reply: cleanedReply });
 
       const aiMsg: AdvisorChatMessage = {
         id: `ai-${Date.now()}`,
         role: 'assistant',
-        content: data.reply,
+        content: cleanedReply,
         timestamp: formatTime(),
         providerUsed: data.providerUsed,
       };
@@ -680,9 +722,9 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
     }
   };
 
-  // Keep voice language aligned with app language unless user explicitly chose Hindi
+  // Keep voice language strictly unified with the single app language setting
   useEffect(() => {
-    setVoiceLanguage((prev) => (prev === 'hi' ? prev : language === 'te' ? 'te' : 'en'));
+    setVoiceLanguage(normalizeLanguage(language));
   }, [language]);
 
   // Voice STT input handler:
@@ -1451,7 +1493,10 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
                   <button
                     key={opt.code}
                     type="button"
-                    onClick={() => setVoiceLanguage(opt.code)}
+                    onClick={() => {
+                      setVoiceLanguage(opt.code);
+                      setLanguage(opt.code);
+                    }}
                     disabled={isListening || isTranscribing}
                     className={`px-1.5 py-1 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
                       voiceLanguage === opt.code

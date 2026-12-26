@@ -8,6 +8,7 @@ import {
   performQuestionSpecificCalculations,
   buildDynamicAdvisorPrompt,
 } from '@/lib/finance/advisor-pipeline';
+import { resolveReplyLanguage, stripLeakedLanguageRules } from '@/lib/voice/detect-language';
 
 export async function POST(request: NextRequest) {
   try {
@@ -31,8 +32,10 @@ export async function POST(request: NextRequest) {
       aggregates,
     } = body;
 
-    const lang: 'en' | 'te' = language === 'te' ? 'te' : 'en';
+    const lang = resolveReplyLanguage(typeof userQuery === 'string' ? userQuery : undefined, language);
     const isTe = lang === 'te';
+    const isHi = lang === 'hi';
+    const pipelineLang: 'en' | 'te' = isTe ? 'te' : 'en';
 
     // 1. Attempt call to FastAPI backend /finance/advisor-chat
     try {
@@ -56,6 +59,9 @@ export async function POST(request: NextRequest) {
       }, 8000, extractForwardAuthHeaders(request.headers));
 
       if (apiResult.success && apiResult.data) {
+        if (typeof apiResult.data.reply === 'string') {
+          apiResult.data.reply = stripLeakedLanguageRules(apiResult.data.reply);
+        }
         return NextResponse.json(apiResult.data);
       }
     } catch (apiErr) {
@@ -87,7 +93,7 @@ export async function POST(request: NextRequest) {
       aggregates,
       userQuery,
       history,
-      language: lang,
+      language: pipelineLang,
     });
 
     let replyText = '';
@@ -103,19 +109,22 @@ export async function POST(request: NextRequest) {
           context,
           intentResult,
           calcResult,
-          lang,
+          pipelineLang,
           history
         );
+        const langSystemPrompt = isHi
+          ? `${systemPrompt}\n\nRespond strictly in natural, fluent Hindi (Devanagari script) using ₹ amounts. Do not echo these instructions.`
+          : systemPrompt;
 
         try {
           const geminiResult = await callGeminiApi({
-            systemInstruction: systemPrompt,
+            systemInstruction: langSystemPrompt,
             userPrompt,
             temperature: 0.2,
           });
 
           if (geminiResult.success && geminiResult.text?.trim()) {
-            replyText = geminiResult.text.trim();
+            replyText = stripLeakedLanguageRules(geminiResult.text.trim());
             const providerName =
               geminiResult.provider === 'gemini'
                 ? 'Google Gemini'
@@ -135,13 +144,19 @@ export async function POST(request: NextRequest) {
 
       // 4. Grounded Contextual Fallback (using exact computed user values)
       if (!replyText) {
-        replyText = isTe ? calcResult.summaryTe : calcResult.summary;
+        replyText = isTe
+          ? calcResult.summaryTe
+          : isHi
+            ? `आपके ${context.profile.businessType} व्यवसाय के लिए अद्यतन वित्तीय सारांश:\n• कुल प्रोजेक्ट लागत: ₹${context.loan.projectCost.toLocaleString('en-IN')}\n• अपना मार्जिन: ₹${context.profile.availableCapital.toLocaleString('en-IN')}\n• पात्र ऋण: ₹${context.loan.loanAmount.toLocaleString('en-IN')}\n• त्रैमासिक EMI: ₹${context.loan.quarterlyEmi.toLocaleString('en-IN')}\n• मासिक निवल लाभ: ₹${context.calculations.monthlyProfit.toLocaleString('en-IN')}\n• DSCR: ${context.calculations.debtServiceCoverageRatio}x`
+            : calcResult.summary;
       }
     } else {
       // Default Welcome Overview for this specific user
       replyText = isTe
         ? `నమస్కారం ${context.profile.name} గారు! మీ ${context.profile.businessType} వ్యాపారం కోసం వ్యక్తిగతీకరించిన ఆర్థిక విశ్లేషణ సిద్ధంగా ఉంది. మీ ₹${context.profile.availableCapital.toLocaleString('en-IN')} పెట్టుబడికి ₹${context.loan.loanAmount.toLocaleString('en-IN')} రుణ సదుపాయం (త్రైమాసిక వాయిదా: ₹${context.loan.quarterlyEmi.toLocaleString('en-IN')}) కేటాయించబడింది. మీ నెలవారీ నికర మిగులు ₹${context.calculations.monthlyProfit.toLocaleString('en-IN')} ఆధారంగా మీరు రుణాన్ని సురక్షితంగా నిర్వహించవచ్చు. ప్రభుత్వ పథకాలు, సబ్సిడీలు లేదా పొదుపు ప్రణాళిక గురించి ఏదైనా అడగండి.`
-        : `Welcome ${context.profile.name}! Your personalized financial plan for ${context.profile.businessType} in ${context.profile.location} is ready. With ₹${context.profile.availableCapital.toLocaleString('en-IN')} promoter equity, your structured institutional credit is ₹${context.loan.loanAmount.toLocaleString('en-IN')} with quarterly repayments of ₹${context.loan.quarterlyEmi.toLocaleString('en-IN')}. Supported by your ₹${context.calculations.monthlyProfit.toLocaleString('en-IN')} monthly net cash surplus, your debt-service coverage ratio is a healthy ${context.calculations.debtServiceCoverageRatio}x. Ask about government subsidies, loan affordability, unit targets, or savings.`;
+        : isHi
+          ? `नमस्ते ${context.profile.name} जी! ${context.profile.location} में आपके ${context.profile.businessType} व्यवसाय के लिए व्यक्तिगत वित्तीय योजना तैयार है। आपकी ₹${context.profile.availableCapital.toLocaleString('en-IN')} पूंजी पर ₹${context.loan.loanAmount.toLocaleString('en-IN')} ऋण (त्रैमासिक किस्त: ₹${context.loan.quarterlyEmi.toLocaleString('en-IN')}) उपलब्ध है। ₹${context.calculations.monthlyProfit.toLocaleString('en-IN')} मासिक शुद्ध बचत के साथ आपका DSCR ${context.calculations.debtServiceCoverageRatio}x है। सरकारी योजनाओं, सब्सिडी, ऋण क्षमता या बचत के बारे में पूछें।`
+          : `Welcome ${context.profile.name}! Your personalized financial plan for ${context.profile.businessType} in ${context.profile.location} is ready. With ₹${context.profile.availableCapital.toLocaleString('en-IN')} promoter equity, your structured institutional credit is ₹${context.loan.loanAmount.toLocaleString('en-IN')} with quarterly repayments of ₹${context.loan.quarterlyEmi.toLocaleString('en-IN')}. Supported by your ₹${context.calculations.monthlyProfit.toLocaleString('en-IN')} monthly net cash surplus, your debt-service coverage ratio is a healthy ${context.calculations.debtServiceCoverageRatio}x. Ask about government subsidies, loan affordability, unit targets, or savings.`;
     }
 
     // Format legacy schema properties for UI cards
@@ -160,7 +175,9 @@ export async function POST(request: NextRequest) {
 
     const loanExplanation = isTe
       ? `మొత్తం ప్రాజెక్ట్ వ్యయం ₹${context.loan.projectCost.toLocaleString('en-IN')}. మీ పెట్టుబడి ₹${context.profile.availableCapital.toLocaleString('en-IN')} (10%) కాగా బ్యాంక్ రుణం ₹${context.loan.loanAmount.toLocaleString('en-IN')} (90%). త్రైమాసిక వాయిదా ₹${context.loan.quarterlyEmi.toLocaleString('en-IN')}.`
-      : `Total project outlay is ₹${context.loan.projectCost.toLocaleString('en-IN')}, with ₹${context.profile.availableCapital.toLocaleString('en-IN')} promoter equity and ₹${context.loan.loanAmount.toLocaleString('en-IN')} bank loan. Scheduled quarterly repayment is ₹${context.loan.quarterlyEmi.toLocaleString('en-IN')}.`;
+      : isHi
+        ? `कुल प्रोजेक्ट लागत ₹${context.loan.projectCost.toLocaleString('en-IN')} है। आपकी पूंजी ₹${context.profile.availableCapital.toLocaleString('en-IN')} (10%) और बैंक ऋण ₹${context.loan.loanAmount.toLocaleString('en-IN')} (90%) है। त्रैमासिक किस्त ₹${context.loan.quarterlyEmi.toLocaleString('en-IN')} है।`
+        : `Total project outlay is ₹${context.loan.projectCost.toLocaleString('en-IN')}, with ₹${context.profile.availableCapital.toLocaleString('en-IN')} promoter equity and ₹${context.loan.loanAmount.toLocaleString('en-IN')} bank loan. Scheduled quarterly repayment is ₹${context.loan.quarterlyEmi.toLocaleString('en-IN')}.`;
 
     const responsePayload: FinanceAdviceResponse = {
       reply: replyText,

@@ -27,6 +27,12 @@ import {
   VoiceLanguage,
 } from '@/lib/voice/speech';
 import {
+  isExplainPlanQuery,
+  normalizeLanguage,
+  resolveReplyLanguage,
+  stripLeakedLanguageRules,
+} from '@/lib/voice/detect-language';
+import {
   buildBusinessAdvisorSpeechSummary,
   getTtsAutoPlayPreference,
   NO_VOICE_HONEST_MESSAGE,
@@ -482,7 +488,7 @@ function formatTime(timestamp: number): string {
 }
 
 export function BusinessAdvisorScreen() {
-  const { profile, finance, language, dictionary, totalIncome, totalExpenses } = useApp();
+  const { profile, finance, language, setLanguage, dictionary, totalIncome, totalExpenses } = useApp();
   const { user, isDemo } = useAuth();
   const userId = user?.id || 'demo-user';
   const t = dictionary.businessAdvisor;
@@ -512,7 +518,7 @@ export function BusinessAdvisorScreen() {
   const [isFollowUpLoading, setIsFollowUpLoading] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
-  const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>(language === 'te' ? 'te' : 'en');
+  const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>(normalizeLanguage(language));
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [expandedTurns, setExpandedTurns] = useState<Record<string, boolean>>({});
   const [telemetryTrigger, setTelemetryTrigger] = useState(0);
@@ -643,18 +649,20 @@ export function BusinessAdvisorScreen() {
     setTtsState('loading');
     setTtsNotice(null);
     try {
+      const replyLang = resolveReplyLanguage(msg.content, language);
+      const cleanReply = stripLeakedLanguageRules(msg.content);
       const summary = buildBusinessAdvisorSpeechSummary({
-        reply: msg.content,
+        reply: cleanReply,
         district: msg.data?.groundedFacts?.district || selectedLocation,
         category: msg.data?.groundedFacts?.category || selectedCategory,
         marginCapital: profile.marginCapital || 100000,
         pricingBand: msg.data?.pricingSuggestion?.recommendedBand || data?.pricingSuggestion?.recommendedBand,
-        language,
+        language: replyLang,
       });
       const headers = await getClientAuthHeaders();
       const playback = await speakTextWithGeminiFallback({
         text: summary,
-        language,
+        language: replyLang,
         headers,
         onStateChange: (nextState, detail) => {
           setTtsState(nextState);
@@ -858,7 +866,7 @@ export function BusinessAdvisorScreen() {
         scenarios,
         multiYearProjections,
         missingInformation,
-        language: isTe ? 'te' : 'en',
+        language: (isTe ? 'te' : isHi ? 'hi' : 'en') as 'en' | 'te',
         providerUsed: data?.providerUsed || 'Live Advisory Engine',
         sourcesUsed: data?.sourcesUsed,
       };
@@ -884,6 +892,8 @@ export function BusinessAdvisorScreen() {
     setError(null);
     setActiveStep(0);
     try {
+      const queryForLang = season !== 'Year-Round Baseline' ? season : undefined;
+      const replyLang = resolveReplyLanguage(queryForLang, language);
       const authHeaders = await getClientAuthHeaders(user?.id, { 'Content-Type': 'application/json' });
       const res = await fetch('/api/ai/business-advisor', {
         method: 'POST',
@@ -892,8 +902,8 @@ export function BusinessAdvisorScreen() {
           location: loc,
           category: cat,
           marginCapital: profile.marginCapital || 100000,
-          language,
-          userQuery: season !== 'Year-Round Baseline' ? season : undefined,
+          language: replyLang,
+          userQuery: queryForLang,
           history: [],
         }),
       });
@@ -903,6 +913,9 @@ export function BusinessAdvisorScreen() {
       }
 
       const result: BusinessAdvisorOutput = await res.json();
+      if (typeof result.reply === 'string') {
+        result.reply = stripLeakedLanguageRules(result.reply);
+      }
       setData(result);
 
       if (resetChat) {
@@ -1062,7 +1075,7 @@ export function BusinessAdvisorScreen() {
       projectCost: startupRupees,
       monthlyRevenueEstimate: totalIncome > 0 ? totalIncome : undefined,
       monthlyExpenseEstimate: totalExpenses > 0 ? totalExpenses : undefined,
-      language: isTe ? 'te' : 'en',
+      language: (isTe ? 'te' : isHi ? 'hi' : 'en') as 'en' | 'te',
       hasUdyamRegistration: profile.hasUdyamRegistration,
     };
 
@@ -1152,6 +1165,34 @@ export function BusinessAdvisorScreen() {
       }
     }
 
+    // Handle requests to explain the entire business plan cleanly
+    if (isExplainPlanQuery(cleanText)) {
+      const replyLang = resolveReplyLanguage(cleanText, language);
+      const userPlanMsg: AdvisorMessage = {
+        id: `user-plan-${Date.now()}`,
+        role: 'user',
+        content: cleanText,
+        timestamp: formatTime(Date.now()),
+      };
+      const planHint =
+        replyLang === 'te'
+          ? 'మీ పూర్తి బిజినెస్ ప్లాన్‌ను చూడటానికి మరియు PDF డౌన్‌లోడ్ చేయడానికి ఎగువన ఉన్న **Business Plan** ట్యాబ్‌ను తెరవండి. అక్కడ మీరు మూలధన విభజన, EMI షెడ్యూల్, పథకాల అర్హత మరియు రిస్క్ వివరాలను ఒకే చోట చూడవచ్చు.'
+          : replyLang === 'hi'
+            ? 'अपनी पूरी व्यापार योजना देखने और PDF डाउनलोड करने के लिए ऊपर **Business Plan** टैब खोलें। वहाँ आप पूंजी वितरण, EMI अनुसूची, योजना पात्रता और जोखिम सारांश एक साथ देख सकते हैं।'
+            : 'Open the **Business Plan** tab above to view and export your complete bank-ready plan — including capital deployment, EMI schedule, eligible schemes, and risk summary in one place.';
+      const hintMsg: AdvisorMessage = {
+        id: `ai-plan-hint-${Date.now()}`,
+        role: 'assistant',
+        content: planHint,
+        timestamp: formatTime(Date.now()),
+      };
+      setMessages((prev) => [...prev, userPlanMsg, hintMsg]);
+      if (autoPlayVoiceRef.current) {
+        void playMessageSummary(hintMsg);
+      }
+      return;
+    }
+
     // In parallel, run deterministic business comparison when asking to start/plan a business
     if (isStartOrPlanBusinessQuery(cleanText)) {
       void fetchBusinessComparison(cleanText);
@@ -1207,6 +1248,7 @@ export function BusinessAdvisorScreen() {
         content: m.content,
       }));
 
+      const replyLang = resolveReplyLanguage(cleanText, language);
       const authHeaders = await getClientAuthHeaders(user?.id, { 'Content-Type': 'application/json' });
       const res = await fetch('/api/ai/business-advisor', {
         method: 'POST',
@@ -1215,7 +1257,7 @@ export function BusinessAdvisorScreen() {
           location: selectedLocation,
           category: selectedCategory,
           marginCapital: profile.marginCapital || 100000,
-          language,
+          language: replyLang,
           userQuery: cleanText,
           history: historyPayload,
         }),
@@ -1226,12 +1268,15 @@ export function BusinessAdvisorScreen() {
       }
 
       const result: BusinessAdvisorOutput = await res.json();
+      if (typeof result.reply === 'string') {
+        result.reply = stripLeakedLanguageRules(result.reply);
+      }
       setData(result); // Update diagnostics with latest response
 
       const aiMessage: AdvisorMessage = {
         id: `ai-${Date.now()}`,
         role: 'assistant',
-        content: result.reply || `${result.marketReach.headline}. ${result.marketReach.details}`,
+        content: stripLeakedLanguageRules(result.reply || `${result.marketReach.headline}. ${result.marketReach.details}`),
         timestamp: formatTime(Date.now()),
         data: result,
       };
@@ -1299,9 +1344,9 @@ export function BusinessAdvisorScreen() {
     handleSendFollowUp(userQuery);
   };
 
-  // Keep voice language aligned with app language unless user explicitly chose Hindi
+  // Keep voice language strictly unified with the single app language setting
   useEffect(() => {
-    setVoiceLanguage((prev) => (prev === 'hi' ? prev : language === 'te' ? 'te' : 'en'));
+    setVoiceLanguage(normalizeLanguage(language));
   }, [language]);
 
   // Voice Input handler:
@@ -2597,7 +2642,10 @@ export function BusinessAdvisorScreen() {
                     <button
                       key={opt.code}
                       type="button"
-                      onClick={() => setVoiceLanguage(opt.code)}
+                      onClick={() => {
+                        setVoiceLanguage(opt.code);
+                        setLanguage(opt.code);
+                      }}
                       disabled={isListening || isTranscribing}
                       className={`px-1.5 py-1 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
                         voiceLanguage === opt.code

@@ -14,6 +14,7 @@ from app.services.triveda.context_bus import (
     apply_triveda_guardrail_to_reply,
     build_advisor_signal_context,
 )
+from app.services.triveda.lang_detect import resolve_reply_language
 
 router = APIRouter(prefix="/advisor", tags=["Business Advisor RAG"])
 
@@ -83,7 +84,9 @@ def analyze_business(
       ChromaDB Retrieval -> Gemini Grounded Generation -> Structured Advice
       + Deterministic TriVeda Context Bus signals & non-overridable guardrails.
     """
-    resp = rag_service.analyze_business_opportunity(req).model_copy(deep=True)
+    effective_lang = resolve_reply_language(req.userQuery, req.language)
+    effective_req = req.model_copy(update={"language": effective_lang})
+    resp = rag_service.analyze_business_opportunity(effective_req).model_copy(deep=True)
     signal_ctx = _safe_build_signal_context(
         user_id=auth.user_id,
         advisor_kind="business",
@@ -93,7 +96,7 @@ def analyze_business(
         resp.reply = apply_triveda_guardrail_to_reply(
             resp.reply or "",
             signal_ctx,
-            language=req.language or "en",
+            language=effective_lang,
         )
         if signal_ctx.get("must_not_buy") and signal_ctx.get("guardrail_directive"):
             risks = list(resp.risks or [])
@@ -118,7 +121,9 @@ def analyze_finance(
     Finance Advisor endpoint wrapped with deterministic TriVeda Context Bus
     signals (market, stock, expiry, supplier) and non-overridable guardrails.
     """
-    resp = generate_finance_advice(req).model_copy(deep=True)
+    effective_lang = resolve_reply_language(req.userQuery, req.language)
+    effective_req = req.model_copy(update={"language": effective_lang})
+    resp = generate_finance_advice(effective_req).model_copy(deep=True)
     signal_ctx = _safe_build_signal_context(
         user_id=auth.user_id,
         advisor_kind="finance",
@@ -128,10 +133,10 @@ def analyze_finance(
         updated_reply = apply_triveda_guardrail_to_reply(
             resp.reply or "",
             signal_ctx,
-            language=req.language or "en",
+            language=effective_lang,
         )
         resp.reply = updated_reply
-        if req.language == "te":
+        if effective_lang == "te":
             resp.replyTe = updated_reply
     return resp
 

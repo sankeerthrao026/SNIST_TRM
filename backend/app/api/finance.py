@@ -43,6 +43,7 @@ from app.services.triveda.finance_qa import (
     answer_khata_or_lending_question,
     is_khata_or_lending_query,
 )
+from app.services.triveda.lang_detect import resolve_reply_language
 from app.services.triveda.money_trail_qa import (
     build_money_trail_answer,
     is_money_trail_query,
@@ -147,9 +148,11 @@ def _build_finance_reply_with_triveda(
     extra_context: Optional[str] = None,
     snapshot: Optional[Dict[str, Any]] = None,
     khata_fallback: Optional[Dict[str, Any]] = None,
+    language: Optional[str] = None,
 ) -> Tuple[str, str]:
     """Generate a conversational reply passing only grounded snapshot + triveda context into Gemini."""
-    is_te = req.language == "te"
+    effective_lang = resolve_reply_language(req.userQuery, language or req.language)
+    is_te = effective_lang == "te"
     cat_clean = req.category
     loc_clean = req.location
 
@@ -247,7 +250,7 @@ def _build_finance_reply_with_triveda(
     gemini_reply = gemini_service.generate_conversational_finance_reply(
         user_query=req.userQuery or "",
         loan_context=loan_context_for_gemini,
-        language=req.language,
+        language=effective_lang,
         history=req.history,
         triveda_context=triveda_context_text,
     )
@@ -371,6 +374,9 @@ def advisor_chat(
     working capital vs. capex split, seasonal moratorium guidance, multi-turn conversational AI,
     and deterministic TriVeda Context Bus signals & non-overridable guardrails.
     """
+    effective_lang = resolve_reply_language(req.userQuery, req.language)
+    effective_req = req.model_copy(update={"language": effective_lang})
+
     signal_ctx = _safe_build_signal_context(
         user_id=auth.user_id,
         advisor_kind="finance",
@@ -388,7 +394,7 @@ def advisor_chat(
             money_trail_meta = build_money_trail_answer(
                 user_id=auth.user_id,
                 query=req.userQuery,
-                language=req.language or "en",
+                language=effective_lang,
             )
     except Exception:
         money_trail_meta = None
@@ -400,13 +406,13 @@ def advisor_chat(
             khata_qa_meta = answer_khata_or_lending_question(
                 snapshot=finance_snapshot,
                 query=req.userQuery,
-                language=req.language or "en",
+                language=effective_lang,
                 ai_unavailable_reason=None,
             )
             khata_qa_offline = answer_khata_or_lending_question(
                 snapshot=finance_snapshot,
                 query=req.userQuery,
-                language=req.language or "en",
+                language=effective_lang,
                 ai_unavailable_reason=_get_ai_unavailable_reason(),
             )
     except Exception:
@@ -417,7 +423,7 @@ def advisor_chat(
         # Avoid an unguarded LLM call inside generate_finance_advice; compute
         # deterministic advice first, then invoke Gemini with triveda_context.
         base_resp = generate_finance_advice(
-            req.model_copy(update={"userQuery": None})
+            effective_req.model_copy(update={"userQuery": None})
         ).model_copy(deep=True)
         extra_ctx_parts: List[str] = []
         if money_trail_meta and money_trail_meta.get("prompt_context"):
@@ -425,34 +431,35 @@ def advisor_chat(
         if khata_qa_meta and khata_qa_meta.get("prompt_context"):
             extra_ctx_parts.append(str(khata_qa_meta["prompt_context"]))
         reply_text, provider_used = _build_finance_reply_with_triveda(
-            req=req,
+            req=effective_req,
             base_resp=base_resp,
             signal_ctx=signal_ctx,
             extra_context="\n\n".join(extra_ctx_parts) if extra_ctx_parts else None,
             snapshot=finance_snapshot,
             khata_fallback=khata_qa_offline,
+            language=effective_lang,
         )
         base_resp.reply = reply_text
-        if req.language == "te":
+        if effective_lang == "te":
             base_resp.replyTe = reply_text
         base_resp.providerUsed = provider_used
         resp = base_resp
     elif money_trail_meta is not None:
         resp = generate_finance_advice(
-            req.model_copy(update={"userQuery": None})
+            effective_req.model_copy(update={"userQuery": None})
         ).model_copy(deep=True)
         resp.reply = money_trail_meta["reply"]
         resp.replyTe = money_trail_meta["reply_te"]
         resp.providerUsed = "Offline rules (Money Trail Q&A)"
     elif khata_qa_offline is not None:
         resp = generate_finance_advice(
-            req.model_copy(update={"userQuery": None})
+            effective_req.model_copy(update={"userQuery": None})
         ).model_copy(deep=True)
         resp.reply = khata_qa_offline["reply"]
         resp.replyTe = khata_qa_offline["reply_te"]
         resp.providerUsed = "Offline rules (Khata / Lending Q&A)"
     else:
-        resp = generate_finance_advice(req).model_copy(deep=True)
+        resp = generate_finance_advice(effective_req).model_copy(deep=True)
 
     triveda_signals_meta: Optional[Dict[str, Any]] = None
     triveda_guardrail_meta: Optional[Dict[str, Any]] = None
@@ -461,10 +468,10 @@ def advisor_chat(
         updated_reply = apply_triveda_guardrail_to_reply(
             resp.reply or "",
             signal_ctx,
-            language=req.language or "en",
+            language=effective_lang,
         )
         resp.reply = updated_reply
-        if req.language == "te":
+        if effective_lang == "te":
             resp.replyTe = updated_reply
 
         triveda_signals_meta = {
