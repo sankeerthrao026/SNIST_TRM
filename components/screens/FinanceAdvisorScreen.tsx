@@ -14,6 +14,7 @@ import {
   StoredMessage,
 } from '@/lib/firebase/conversations';
 import { ConversationHistoryModal } from '@/components/ai/ConversationHistoryModal';
+import { ApiLimitBar } from '@/components/triveda/ApiLimitBar';
 import {
   FinanceAdviceResponse,
   TailoredSchemeRecommendation,
@@ -891,6 +892,9 @@ export function FinanceAdvisorScreen({ setActive }: { setActive?: (tab: string) 
             </div>
           </div>
         </div>
+
+        {/* AI & Voice Provider API Limit Bar */}
+        <ApiLimitBar className="mt-4" />
 
         {/* 2. Deterministic Financial Journey Stepper */}
         <div className="mt-5 grid grid-cols-2 md:grid-cols-5 gap-3">

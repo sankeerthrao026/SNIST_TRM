@@ -1,6 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { callGeminiApi } from '@/lib/ai/gemini';
 import { extractForwardAuthHeaders } from '@/lib/api/forward-headers';
+
+function normalizeLang(language?: string): 'en' | 'te' | 'hi' {
+  const raw = (language || 'en').toLowerCase();
+  if (raw.startsWith('te')) return 'te';
+  if (raw.startsWith('hi')) return 'hi';
+  return 'en';
+}
+
+function sarvamLanguageCode(lang: 'en' | 'te' | 'hi'): string {
+  if (lang === 'te') return 'te-IN';
+  if (lang === 'hi') return 'hi-IN';
+  return 'en-IN';
+}
 
 function audioExtensionFromMime(mimeType: string): string {
   const base = (mimeType || '').split(';')[0].trim().toLowerCase();
@@ -11,61 +23,143 @@ function audioExtensionFromMime(mimeType: string): string {
   return 'webm';
 }
 
+function extractAmountInfo(transcript: string): { extracted_amount: number | null; amount_unclear: boolean } {
+  const text = (transcript || '').trim();
+  if (!text) return { extracted_amount: null, amount_unclear: true };
+
+  const unclearCues = ['around', 'approx', 'approximately', 'maybe', 'about', 'some', 'unclear', '??', '...', 'సుమారు', 'కొన్ని', 'लगभग', 'कुछ', 'शायद'];
+  const lowered = text.toLowerCase();
+  const hasUnclearCue = unclearCues.some((cue) => lowered.includes(cue));
+
+  const currencyMatches = Array.from(lowered.matchAll(/(?:₹|rs\.?|inr|rupees?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/g));
+  if (currencyMatches.length === 1) {
+    return { extracted_amount: Number(currencyMatches[0][1].replace(/,/g, '')), amount_unclear: hasUnclearCue };
+  }
+  if (currencyMatches.length > 1) {
+    return { extracted_amount: Number(currencyMatches[0][1].replace(/,/g, '')), amount_unclear: true };
+  }
+
+  const numberMatches = Array.from(text.matchAll(/\b([0-9][0-9,]*(?:\.[0-9]{1,2})?)\b/g));
+  if (numberMatches.length === 1) {
+    return { extracted_amount: Number(numberMatches[0][1].replace(/,/g, '')), amount_unclear: hasUnclearCue };
+  }
+  if (numberMatches.length > 1) {
+    return { extracted_amount: Number(numberMatches[0][1].replace(/,/g, '')), amount_unclear: true };
+  }
+
+  return { extracted_amount: null, amount_unclear: true };
+}
+
+function getLimitsMetadata() {
+  const geminiConfigured = Boolean((process.env.GEMINI_API_KEY || '').trim());
+  const nvidiaConfigured = Boolean((process.env.NVIDIA_API_KEY || '').trim());
+  const elevenConfigured = Boolean((process.env.ELEVENLABS_API_KEY || '').trim());
+  const sarvamConfigured = Boolean((process.env.SARVAM_API_KEY || '').trim());
+
+  return {
+    gemini: { used: 0, limit: 1500, remaining: 1500, pct_remaining: 100.0, estimated: true, configured: geminiConfigured },
+    nvidia: { used: 0, limit: 500, remaining: 500, pct_remaining: 100.0, estimated: true, configured: nvidiaConfigured },
+    elevenlabs: { used: 0, limit: 1000, remaining: 1000, pct_remaining: 100.0, estimated: true, configured: elevenConfigured },
+    sarvam: { used: 0, limit: 500, remaining: 500, pct_remaining: 100.0, estimated: true, configured: sarvamConfigured },
+  };
+}
+
 async function transcribeWithBase64(
   audioBase64: string,
   mimeType: string,
   language: string,
   forwardHeaders: Record<string, string> = {}
 ) {
-  const lang = language === 'te' || language === 'hi' || language === 'en' ? language : 'en';
-  const groqApiKey = (process.env.GROQ_API_KEY || '').trim();
-  const groqModel = (process.env.GROQ_WHISPER_MODEL || 'whisper-large-v3-turbo').trim() || 'whisper-large-v3-turbo';
+  const lang = normalizeLang(language);
+  const cleanBase64 = audioBase64.includes(',') ? audioBase64.split(',', 2)[1] : audioBase64;
+  const audioBuffer = Buffer.from(cleanBase64, 'base64');
+  const ext = audioExtensionFromMime(mimeType);
+  const audioBlob = new Blob([audioBuffer], { type: mimeType || 'audio/webm' });
 
-  // 1. Primary: Direct Groq Whisper STT when GROQ_API_KEY is configured
-  if (groqApiKey) {
+  // 1. Primary: ElevenLabs STT (scribe_v1)
+  const elevenKey = (process.env.ELEVENLABS_API_KEY || '').trim();
+  if (elevenKey) {
     try {
-      const cleanBase64 = audioBase64.includes(',') ? audioBase64.split(',', 2)[1] : audioBase64;
-      const audioBuffer = Buffer.from(cleanBase64, 'base64');
-      const ext = audioExtensionFromMime(mimeType);
-      const audioBlob = new Blob([audioBuffer], { type: mimeType || 'audio/webm' });
-
       const formData = new FormData();
       formData.append('file', audioBlob, `audio.${ext}`);
-      formData.append('model', groqModel);
-      formData.append('language', lang);
-      formData.append('response_format', 'json');
+      formData.append('model_id', 'scribe_v1');
+      formData.append('language_code', lang);
 
-      const groqRes = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      const res = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${groqApiKey}`,
-        },
+        headers: { 'xi-api-key': elevenKey },
         body: formData,
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(15000),
       });
 
-      if (groqRes.ok) {
-        const data = await groqRes.json();
+      if (res.ok) {
+        const data = await res.json();
         const transcript = typeof data?.text === 'string' ? data.text.trim() : '';
         if (transcript) {
+          const amountInfo = extractAmountInfo(transcript);
           return {
             success: true,
             transcript,
             structured: null,
-            provider: `Groq Whisper (${groqModel})`,
+            provider: 'elevenlabs',
+            model: 'scribe_v1',
+            language: lang,
+            fallback: false,
+            requires_confirmation: true,
+            ...amountInfo,
+            limits: getLimitsMetadata(),
           };
         }
-      } else {
-        console.warn(`[Voice STT] Groq Whisper failed with status ${groqRes.status}, falling back.`);
       }
-    } catch (groqErr: any) {
-      console.warn('[Voice STT] Groq Whisper request error, falling back:', groqErr?.name || 'Error');
+    } catch {
+      // Fall through to Sarvam AI STT
     }
   }
 
-  const backendBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/api$/, '') || 'http://127.0.0.1:8000';
+  // 2. Fallback 1: Sarvam AI STT (saaras:v4)
+  const sarvamKey = (process.env.SARVAM_API_KEY || '').trim();
+  if (sarvamKey) {
+    try {
+      const formData = new FormData();
+      formData.append('file', audioBlob, `audio.${ext}`);
+      formData.append('model', 'saaras:v4');
+      formData.append('language_code', sarvamLanguageCode(lang));
 
-  // 2. Try FastAPI STT Backend
+      const res = await fetch('https://api.sarvam.ai/speech-to-text', {
+        method: 'POST',
+        headers: { 'api-subscription-key': sarvamKey },
+        body: formData,
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const transcript = typeof data?.transcript === 'string'
+          ? data.transcript.trim()
+          : (typeof data?.text === 'string' ? data.text.trim() : '');
+        if (transcript) {
+          const amountInfo = extractAmountInfo(transcript);
+          return {
+            success: true,
+            transcript,
+            structured: null,
+            provider: 'sarvam',
+            model: 'saaras:v4',
+            language: lang,
+            fallback: false,
+            requires_confirmation: true,
+            ...amountInfo,
+            limits: getLimitsMetadata(),
+          };
+        }
+      }
+    } catch {
+      // Fall through to backend STT fallback
+    }
+  }
+
+  // 3. Try FastAPI STT backend if reachable
+  const backendBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/api$/, '') || 'http://127.0.0.1:8000';
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -80,74 +174,42 @@ async function transcribeWithBase64(
 
     if (backendRes.ok) {
       const data = await backendRes.json();
-      if (data.success) {
-        return { success: true, ...data };
-      }
-    }
-  } catch (backendErr) {
-    console.warn('[Voice STT] Backend STT endpoint unreachable, using local transcription fallback:', backendErr);
-  }
-
-  // 2. Fallback: Direct Local Audio Transcription
-  if (process.env.GEMINI_API_KEY) {
-    const langName = language === 'te' ? 'Telugu (తెలుగు)' : language === 'hi' ? 'Hindi (हिन्दी)' : 'Indian English';
-    const prompt = `Transcribe the speech in this audio accurately. The speaker is speaking in ${langName} (or a mix of Indian languages).
-Extract any business transaction mentioned.
-Return JSON:
-{
-  "transcript": "exact spoken words",
-  "structured": {
-    "amount": number or null,
-    "type": "income" or "expense",
-    "category": "string",
-    "note": "string (specific item/purpose description, or empty string if pure command)"
-  }
-}`;
-
-    const geminiRes = await callGeminiApi({
-      userPrompt: prompt,
-      audioInline: {
-        mimeType,
-        dataBase64: audioBase64,
-      },
-      responseMimeType: 'application/json',
-      temperature: 0.1,
-    });
-
-    if (geminiRes.success && geminiRes.text) {
-      const rawText = geminiRes.text.trim();
-      try {
-        const cleanText = rawText.replace(/```(?:json)?/g, '').trim();
-        const parsed = JSON.parse(cleanText);
+      if (data?.success && typeof data?.transcript === 'string' && data.transcript.trim()) {
+        const amountInfo = extractAmountInfo(data.transcript);
         return {
+          ...data,
           success: true,
-          transcript: parsed.transcript || '',
-          structured: parsed.structured || null,
-          provider: 'Voice Recognition Engine',
-        };
-      } catch (parseErr) {
-        return {
-          success: true,
-          transcript: rawText,
-          structured: null,
-          provider: 'Voice Recognition Engine',
+          fallback: Boolean(data.fallback),
+          requires_confirmation: true,
+          extracted_amount: data.extracted_amount ?? amountInfo.extracted_amount,
+          amount_unclear: data.amount_unclear ?? amountInfo.amount_unclear,
+          limits: data.limits || getLimitsMetadata(),
         };
       }
     }
+  } catch {
+    // Fall through to structured browser_text fallback
   }
 
+  // 4. Fallback 2: Browser / text structured fallback (HTTP 200 cleanly)
   return {
-    success: false,
+    success: true,
     transcript: '',
-    error: 'Audio STT service currently unavailable.',
+    structured: null,
+    provider: 'browser_text',
+    language: lang,
+    fallback: true,
+    requires_confirmation: true,
+    extracted_amount: null,
+    amount_unclear: true,
+    limits: getLimitsMetadata(),
   };
 }
 
 /**
- * Accepts both:
- *  - multipart/form-data  →  audio blob + language  (used by the browser MediaRecorder fallback)
- *  - application/json     →  { audioBase64, mimeType, language }
- * Both paths normalize to base64 and share a single transcription pipeline.
+ * Preview-only STT route supporting multipart/form-data and application/json.
+ * Provider order: ElevenLabs (`scribe_v1`) -> Sarvam (`saaras:v4`) -> backend -> browser_text fallback.
+ * Always sets `requires_confirmation: true`.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -168,7 +230,7 @@ export async function POST(request: NextRequest) {
 
       const forwardHeaders = extractForwardAuthHeaders(request.headers);
       const result = await transcribeWithBase64(audioBase64, mimeType, language, forwardHeaders);
-      return NextResponse.json(result);
+      return NextResponse.json(result, { status: 200 });
     }
 
     const body = await request.json();
@@ -180,9 +242,21 @@ export async function POST(request: NextRequest) {
 
     const forwardHeaders = extractForwardAuthHeaders(request.headers);
     const result = await transcribeWithBase64(audioBase64, mimeType, language, forwardHeaders);
-    return NextResponse.json(result);
-  } catch (error: any) {
-    console.error('Error in /api/voice/transcribe:', error);
-    return NextResponse.json({ error: error?.message || 'Failed to process audio' }, { status: 500 });
+    return NextResponse.json(result, { status: 200 });
+  } catch {
+    return NextResponse.json(
+      {
+        success: true,
+        transcript: '',
+        structured: null,
+        provider: 'browser_text',
+        fallback: true,
+        requires_confirmation: true,
+        extracted_amount: null,
+        amount_unclear: true,
+        limits: getLimitsMetadata(),
+      },
+      { status: 200 }
+    );
   }
 }
