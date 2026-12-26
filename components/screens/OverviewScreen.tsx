@@ -7,6 +7,7 @@ import { formatINR } from '@/lib/utils/currency';
 import { calculateFinancialHealthScore } from '@/lib/finance/engine';
 import { computeOverviewTimeframeSummary, OverviewTimeframe, parseEntryTimestamp } from '@/lib/finance/metrics';
 import { AnimatedNumber } from '@/components/ui/animated-number';
+import { TrivedaDecisionCard } from '@/components/triveda/TrivedaDecisionCard';
 import {
   ArrowUpRight,
   ArrowDownRight,
@@ -258,6 +259,11 @@ export function OverviewScreen({ setActive }: { setActive: (value: string) => vo
           </div>
         </div>
       </section>
+
+      {/* ========================================================================= */}
+      {/* 1B. TRIVEDA CASH-SAFETY CHECK (Compact Deterministic Gate)                */}
+      {/* ========================================================================= */}
+      <TrivedaDecisionCard compact />
 
       {/* ========================================================================= */}
       {/* 2. CASH FLOW TRAJECTORY (Full-Width Fintech Line/Area Chart)              */}

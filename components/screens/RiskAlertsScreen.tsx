@@ -5,6 +5,7 @@ import { useApp } from '@/context/AppContext';
 import { DetectedRisk } from '@/lib/risk/engine';
 import { getClientAuthHeaders } from '@/lib/api/auth-headers';
 import { formatINR } from '@/lib/utils/currency';
+import { TrivedaDecisionCard } from '@/components/triveda/TrivedaDecisionCard';
 import { Button } from '@/components/ui/button';
 import {
   ShieldAlert,
@@ -176,6 +177,9 @@ export function RiskAlertsScreen() {
           </p>
         </div>
       </div>
+
+      {/* 2B. TriVeda Cash-Safety Decision Gate */}
+      <TrivedaDecisionCard mode="alerts" />
 
       {/* 3. Main Body: No Risk State OR Detected Risk Cards */}
       {detectedRisks.length === 0 ? (
