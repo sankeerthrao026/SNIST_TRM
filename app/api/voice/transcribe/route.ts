@@ -92,8 +92,9 @@ async function transcribeWithBase64(
   const lang = normalizeLang(language);
   const cleanBase64 = audioBase64.includes(',') ? audioBase64.split(',', 2)[1] : audioBase64;
   const audioBuffer = Buffer.from(cleanBase64, 'base64');
-  const ext = audioExtensionFromMime(mimeType);
-  const audioBlob = new Blob([audioBuffer], { type: mimeType || 'audio/webm' });
+  const cleanMimeType = (mimeType || 'audio/webm').split(';')[0].trim().toLowerCase() || 'audio/webm';
+  const ext = audioExtensionFromMime(cleanMimeType);
+  const audioBlob = new Blob([audioBuffer], { type: cleanMimeType });
 
   // 1. Primary: ElevenLabs STT (scribe_v2 or ELEVENLABS_STT_MODEL override)
   const elevenKey = (process.env.ELEVENLABS_API_KEY || '').trim();
@@ -130,9 +131,12 @@ async function transcribeWithBase64(
             limits: getLimitsMetadata(),
           };
         }
+        console.warn('[STT] ElevenLabs returned empty transcript');
+      } else {
+        console.warn(`[STT] ElevenLabs failed: HTTP ${res.status}`);
       }
-    } catch {
-      // Fall through to Sarvam AI STT
+    } catch (err) {
+      console.warn(`[STT] ElevenLabs error: ${err instanceof Error ? err.name : 'UnknownError'}`);
     }
   }
 
@@ -174,9 +178,12 @@ async function transcribeWithBase64(
             limits: getLimitsMetadata(),
           };
         }
+        console.warn('[STT] Sarvam AI returned empty transcript');
+      } else {
+        console.warn(`[STT] Sarvam AI failed: HTTP ${res.status}`);
       }
-    } catch {
-      // Fall through to backend STT fallback
+    } catch (err) {
+      console.warn(`[STT] Sarvam AI error: ${err instanceof Error ? err.name : 'UnknownError'}`);
     }
   }
 
@@ -189,7 +196,7 @@ async function transcribeWithBase64(
     const backendRes = await fetch(`${backendBaseUrl}/api/voice/transcribe-json`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...forwardHeaders },
-      body: JSON.stringify({ audioBase64, mimeType, language: lang }),
+      body: JSON.stringify({ audioBase64, mimeType: cleanMimeType, language: lang }),
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
@@ -208,9 +215,12 @@ async function transcribeWithBase64(
           limits: data.limits || getLimitsMetadata(),
         };
       }
+      console.warn('[STT] FastAPI returned empty transcript');
+    } else {
+      console.warn(`[STT] FastAPI failed: HTTP ${backendRes.status}`);
     }
-  } catch {
-    // Fall through to structured browser_text fallback
+  } catch (err) {
+    console.warn(`[STT] FastAPI error: ${err instanceof Error ? err.name : 'UnknownError'}`);
   }
 
   // 4. Fallback 2: Browser / text structured fallback (HTTP 200 cleanly)

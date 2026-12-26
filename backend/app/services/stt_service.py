@@ -48,6 +48,7 @@ class STTService:
         Tertiary: Optional local Whisper fallback if installed.
         """
         lang = language if language in ("en", "te", "hi") else "en"
+        clean_mime = (content_type or "audio/webm").split(";")[0].strip().lower() or "audio/webm"
         groq_api_key = (settings.GROQ_API_KEY or os.getenv("GROQ_API_KEY", "")).strip()
         groq_model = (
             settings.GROQ_WHISPER_MODEL
@@ -56,12 +57,12 @@ class STTService:
 
         if groq_api_key:
             try:
-                suffix = _audio_suffix(content_type)
+                suffix = _audio_suffix(clean_mime)
                 filename = f"audio{suffix if suffix != '.bin' else '.webm'}"
                 resp = httpx.post(
                     "https://api.groq.com/openai/v1/audio/transcriptions",
                     headers={"Authorization": f"Bearer {groq_api_key}"},
-                    files={"file": (filename, audio_bytes, content_type or "audio/webm")},
+                    files={"file": (filename, audio_bytes, clean_mime)},
                     data={
                         "model": groq_model,
                         "language": lang,
@@ -124,7 +125,7 @@ class STTService:
                             contents=[
                                 types.Part.from_bytes(
                                     data=audio_bytes,
-                                    mime_type=content_type or "audio/webm",
+                                    mime_type=clean_mime,
                                 ),
                                 prompt,
                             ],
@@ -151,16 +152,16 @@ class STTService:
                             "provider": f"Google Gemini ({model}) Audio STT",
                         }
                     except Exception as model_err:
-                        print(f"[WARN] Gemini STT with {model} failed: {model_err}")
+                        print(f"[WARN] Gemini STT with {model} failed: {type(model_err).__name__}")
             except Exception as e:
-                print(f"[WARN] Gemini audio STT transcription failed: {e}")
+                print(f"[WARN] Gemini audio STT transcription failed: {type(e).__name__}")
 
         # Fallback to local whisper if installed (model is cached process-wide)
         try:
             import os
             import tempfile
             with tempfile.TemporaryDirectory() as tmp_dir:
-                tmp_path = os.path.join(tmp_dir, f"audio{_audio_suffix(content_type)}")
+                tmp_path = os.path.join(tmp_dir, f"audio{_audio_suffix(clean_mime)}")
                 with open(tmp_path, "wb") as tmp:
                     tmp.write(audio_bytes)
 
@@ -171,8 +172,8 @@ class STTService:
                     "transcript": result.get("text", "").strip(),
                     "provider": "Local Whisper Base",
                 }
-        except Exception:
-            pass
+        except Exception as whisper_err:
+            print(f"[WARN] Local Whisper STT error: {type(whisper_err).__name__}")
 
         return {
             "success": False,

@@ -173,6 +173,7 @@ export function VoiceFirstMobileHome({ setActive }: { setActive: (value: string)
   const [ttsMessage, setTtsMessage] = useState<string | null>(null);
 
   const speechControllerRef = useRef<SpeechController | null>(null);
+  const activeRecorderKindRef = useRef<'media' | 'speech' | null>(null);
   const liveTranscriptRef = useRef('');
   const cancelledRecordingRef = useRef(false);
   const ttsControllerRef = useRef<SpeakTextResult | null>(null);
@@ -521,6 +522,7 @@ export function VoiceFirstMobileHome({ setActive }: { setActive: (value: string)
   const stopListening = useCallback(() => {
     const controller = speechControllerRef.current;
     speechControllerRef.current = null;
+    activeRecorderKindRef.current = null;
     if (controller) {
       try {
         controller.stop();
@@ -538,6 +540,19 @@ export function VoiceFirstMobileHome({ setActive }: { setActive: (value: string)
 
     // If currently listening, stop and process what was captured
     if (phase === 'listening') {
+      if (activeRecorderKindRef.current === 'media' && speechControllerRef.current) {
+        const controller = speechControllerRef.current;
+        setPhase('thinking');
+        try {
+          controller.stop();
+        } catch {
+          speechControllerRef.current = null;
+          activeRecorderKindRef.current = null;
+          setPhase('idle');
+        }
+        return;
+      }
+
       const captured = liveTranscriptRef.current.trim();
       stopListening();
       if (captured) {
@@ -556,7 +571,6 @@ export function VoiceFirstMobileHome({ setActive }: { setActive: (value: string)
     setAdvisorAnswer('');
     setClassifiedKind('none');
 
-    // Prefer MediaRecorder -> /api/voice/transcribe on supported browsers, fallback to Web Speech API
     const canUseSpeechApi = isSpeechRecognitionSupported();
     const canUseMediaRecorder = isMediaRecordingSupported();
 
@@ -573,13 +587,18 @@ export function VoiceFirstMobileHome({ setActive }: { setActive: (value: string)
       return;
     }
 
-    setPhase('listening');
+    const startBrowserSpeechFallback = () => {
+      if (!isSpeechRecognitionSupported()) {
+        activeRecorderKindRef.current = null;
+        setPhase('idle');
+        setShowTextBox(true);
+        setErrorMessage(getSpeechErrorMessage('unsupported', lang));
+        setTimeout(() => textInputRef.current?.focus(), 60);
+        return;
+      }
 
-    // If browser Web Speech API works (and not desktop Hindi where SpeechRecognition fails), use it with live interim text
-    const isDesktopHindi =
-      lang === 'hi' && typeof navigator !== 'undefined' && !/Android/i.test(navigator.userAgent || '');
-
-    if (canUseSpeechApi && !isDesktopHindi) {
+      setPhase('listening');
+      activeRecorderKindRef.current = 'speech';
       const controller = startSpeechListening({
         language: lang,
         onResult: (text) => {
@@ -588,12 +607,15 @@ export function VoiceFirstMobileHome({ setActive }: { setActive: (value: string)
         },
         onError: (code, msg) => {
           speechControllerRef.current = null;
+          activeRecorderKindRef.current = null;
           setPhase('idle');
           setShowTextBox(true);
           setErrorMessage(msg || getSpeechErrorMessage(code, lang));
+          setTimeout(() => textInputRef.current?.focus(), 60);
         },
         onEnd: () => {
           speechControllerRef.current = null;
+          activeRecorderKindRef.current = null;
           const captured = liveTranscriptRef.current.trim();
           if (captured && !cancelledRecordingRef.current) {
             void classifyAndRoute(captured);
@@ -604,13 +626,31 @@ export function VoiceFirstMobileHome({ setActive }: { setActive: (value: string)
       });
       if (controller) {
         speechControllerRef.current = controller;
-        return;
+      } else {
+        activeRecorderKindRef.current = null;
+        setPhase('idle');
+        setShowTextBox(true);
+        setErrorMessage(getSpeechErrorMessage('unsupported', lang));
+        setTimeout(() => textInputRef.current?.focus(), 60);
       }
-    }
+    };
 
-    // Fallback: record audio via MediaRecorder and send to /api/voice/transcribe
+    const isPermissionError = (err: any): boolean => {
+      const errMsg = String(err?.message || '');
+      return (
+        err?.name === 'NotAllowedError' ||
+        err?.name === 'PermissionDeniedError' ||
+        err?.code === 'permission-denied' ||
+        err?.code === 'not-allowed' ||
+        /denied|not-allowed|permission/i.test(errMsg)
+      );
+    };
+
+    // 1. Primary: Browser MediaRecorder -> /api/voice/transcribe (Groq Whisper)
     if (canUseMediaRecorder) {
       try {
+        setPhase('listening');
+        activeRecorderKindRef.current = 'media';
         const recorder = await startAudioRecordingFallback({
           language: lang,
           isCancelled: () => cancelledRecordingRef.current,
@@ -619,44 +659,55 @@ export function VoiceFirstMobileHome({ setActive }: { setActive: (value: string)
           },
           onResult: (transcribedText) => {
             speechControllerRef.current = null;
+            activeRecorderKindRef.current = null;
             liveTranscriptRef.current = transcribedText;
             setTranscript(transcribedText);
             void classifyAndRoute(transcribedText);
           },
           onError: (err) => {
             speechControllerRef.current = null;
-            setPhase('idle');
-            setShowTextBox(true);
-            setErrorMessage(
-              err?.code === 'no-speech'
-                ? getSpeechErrorMessage('no-speech', lang)
-                : tr(
-                    'Could not hear you clearly. Please try again or type below.',
-                    'స్పష్టంగా వినబడలేదు. దయచేసి మళ్ళీ ప్రయత్నించండి లేదా క్రింద టైప్ చేయండి.',
-                    'आवाज़ साफ़ नहीं आई। कृपया फिर से बोलें या नीचे टाइप करें।'
-                  )
-            );
+            activeRecorderKindRef.current = null;
+            if (isPermissionError(err)) {
+              setPhase('idle');
+              setShowTextBox(true);
+              setErrorMessage(getSpeechErrorMessage('not-allowed', lang));
+              setTimeout(() => textInputRef.current?.focus(), 60);
+            } else if (isSpeechRecognitionSupported()) {
+              startBrowserSpeechFallback();
+            } else {
+              setPhase('idle');
+              setShowTextBox(true);
+              setErrorMessage(
+                err?.code === 'no-speech'
+                  ? getSpeechErrorMessage('no-speech', lang)
+                  : tr(
+                      'Could not hear you clearly. Please try again or type below.',
+                      'స్పష్టంగా వినబడలేదు. దయచేసి మళ్ళీ ప్రయత్నించండి లేదా క్రింద టైప్ చేయండి.',
+                      'आवाज़ साफ़ नहीं आई। कृपया फिर से बोलें या नीचे टाइप करें।'
+                    )
+              );
+              setTimeout(() => textInputRef.current?.focus(), 60);
+            }
           },
         });
         speechControllerRef.current = recorder;
-      } catch {
-        setPhase('idle');
-        setShowTextBox(true);
-        setErrorMessage(
-          tr(
-            'Microphone access failed. You can type your message below instead.',
-            'మైక్రోఫోన్ పనిచేయలేదు. బదులుగా మీరు క్రింద టైప్ చేయవచ్చు.',
-            'माइक्रोफ़ोन चालू नहीं हो पाया। आप नीचे टाइप कर सकते हैं।'
-          )
-        );
-        setTimeout(() => textInputRef.current?.focus(), 60);
+        return;
+      } catch (e: any) {
+        speechControllerRef.current = null;
+        activeRecorderKindRef.current = null;
+        if (isPermissionError(e)) {
+          setPhase('idle');
+          setShowTextBox(true);
+          setErrorMessage(getSpeechErrorMessage('not-allowed', lang));
+          setTimeout(() => textInputRef.current?.focus(), 60);
+          return;
+        }
+        // Fall through to browser SpeechRecognition fallback
       }
-    } else {
-      setPhase('idle');
-      setShowTextBox(true);
-      setErrorMessage(getSpeechErrorMessage('hindi-unsupported-desktop', lang));
-      setTimeout(() => textInputRef.current?.focus(), 60);
     }
+
+    // 2. Fallback: Browser SpeechRecognition
+    startBrowserSpeechFallback();
   }, [phase, lang, tr, clearCountdown, stopTts, stopListening, classifyAndRoute]);
 
   const handleConfirmSave = useCallback(async () => {
