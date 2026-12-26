@@ -74,6 +74,7 @@ import { ScenarioSimulatorCard } from '@/components/simulator/ScenarioSimulatorC
 import { MultiYearProjectionTable } from '@/components/projections/MultiYearProjectionTable';
 import { exportBusinessAnalysisToPdf, BusinessAnalysisReportData } from '@/lib/export/business-analysis-pdf';
 import { exportPlanToPdf } from '@/lib/export/pdf';
+import { applyComparisonCardToPlan } from '@/lib/export/plan-sync';
 import { generateUnifiedBusinessPlan, BusinessPlanRequest, UnifiedBusinessPlan } from '@/lib/finance/plan';
 import { evaluateBusinessFeasibility } from '@/lib/finance/feasibility';
 import { runScenarioComparisonSuite } from '@/lib/finance/scenarios';
@@ -159,6 +160,60 @@ function formatPaiseInr(paise: number): string {
   return `${sign}₹${rupees.toLocaleString('en-IN')}`;
 }
 
+const LOCALIZED_BUSINESS_NAMES: Record<string, { te: string; hi: string }> = {
+  'dairy farming': { te: 'డెయిరీ ఫార్మింగ్', hi: 'डेयरी फार्मिंग' },
+  'tailoring & garments': { te: 'టైలరింగ్ & వస్త్రాలు', hi: 'सिलाई और कपड़े' },
+  'rural grocery / kirana': { te: 'గ్రామీణ కిరాణా దుకాణం', hi: 'ग्रामीण किराना दुकान' },
+  'poultry farming': { te: 'పౌల్ట్రీ ఫార్మింగ్', hi: 'मुर्गी पालन (पोल्ट्री)' },
+  'handloom weaving': { te: 'చేనేత నేయడం', hi: 'हथकरघा बुनाई' },
+  'flour mill / mini rice mill': { te: 'పిండి మిల్లు / మినీ రైస్ మిల్లు', hi: 'आटा चक्की / मिनी राइस मिल' },
+};
+
+export function localizeBusinessName(name: string, language: string): string {
+  if (!name || (language !== 'te' && language !== 'hi')) return name;
+  const key = name.trim().toLowerCase();
+  const match = LOCALIZED_BUSINESS_NAMES[key];
+  return match ? match[language] : name;
+}
+
+function buildLocalizedRecommendationMessage(
+  comparison: BusinessCompareResponse,
+  language: string,
+  riskLabels: Record<'LOW' | 'MEDIUM' | 'HIGH', string>
+): string | null {
+  if (!comparison.recommendation_message) return null;
+  if (language !== 'te' && language !== 'hi') return comparison.recommendation_message;
+
+  const top = comparison.top_options[0];
+  if (!top) return comparison.recommendation_message;
+
+  const requested = comparison.requested_option;
+  const topName = localizeBusinessName(top.name, language);
+  const reqName = requested ? localizeBusinessName(requested.name, language) : null;
+  const startup = formatPaiseInr(top.startup_cost_paise);
+  const emi = formatPaiseInr(top.monthly_emi_paise);
+  const moneyLeft = formatPaiseInr(
+    top.money_left_after_starting_paise ??
+      Math.max(0, comparison.margin_capital_paise - top.margin_used_paise)
+  );
+  const y3Profit = formatPaiseInr(top.profit_after_emi_year3_paise);
+  const risk = riskLabels[top.risk_level] || top.risk_level;
+
+  if (language === 'te') {
+    const compareClause =
+      requested && reqName && requested.domain !== top.domain
+        ? `${reqName} (3వ సం. లాభం ${formatPaiseInr(requested.profit_after_emi_year3_paise)}) తో పోలిస్తే `
+        : '';
+    return `${compareClause}${topName} బలమైన అంచనా ఎంపికగా కనిపిస్తోంది: ప్రారంభ ఖర్చు ${startup}, నెలవారీ EMI ${emi}/నెల, ప్రారంభించిన తర్వాత మిగిలే డబ్బు ${moneyLeft}, 3వ సం. లాభం ${y3Profit} (EMI తర్వాత), రిస్క్: ${risk}. (ఊహాజనిత గణాంకాల ఆధారిత అంచనా, హామీ కాదు.)`;
+  }
+
+  const compareClause =
+    requested && reqName && requested.domain !== top.domain
+      ? `${reqName} (वर्ष 3 लाभ ${formatPaiseInr(requested.profit_after_emi_year3_paise)}) की तुलना में `
+      : '';
+  return `${compareClause}${topName} बेहतर अनुमानित विकल्प है: शुरुआती लागत ${startup}, मासिक EMI ${emi}/माह, शुरू करने के बाद बचा पैसा ${moneyLeft}, वर्ष 3 लाभ ${y3Profit} (EMI के बाद), जोखिम: ${risk}। (मानी गई संख्याओं पर आधारित अनुमान, गारंटी नहीं।)`;
+}
+
 function isStartOrPlanBusinessQuery(text: string): boolean {
   const lower = text.toLowerCase().trim();
   return (
@@ -209,6 +264,7 @@ const COMPARE_COPY = {
     monthlyEmi: 'Est. Monthly EMI',
     moneyLeftAfterStarting: 'Money left after starting',
     emergencyReserveKept: 'Emergency reserve kept (assumption)',
+    reserveAssumptionText: 'Assumption: keep 25% of margin capital (min ₹25,000) as emergency reserve before investing.',
     additionOptionNote: 'Shown as an addition or option — never an automatic replacement.',
     perMonth: '/mo',
     yr1: 'Yr 1 Profit',
@@ -248,6 +304,7 @@ const COMPARE_COPY = {
     monthlyEmi: 'నెలవారీ EMI (అంచనా)',
     moneyLeftAfterStarting: 'ఎంత డబ్బు మిగులుతుంది',
     emergencyReserveKept: 'అత్యవసర నిధి (ఊహాజనిత అంచనా)',
+    reserveAssumptionText: 'ఊహాజనిత అంచనా: పెట్టుబడి పెట్టే ముందు మార్జిన్ మూలధనంలో 25% (కనీసం ₹25,000) అత్యవసర నిధిగా ఉంచండి.',
     additionOptionNote: 'అదనపు ఎంపికగా మాత్రమే — మీ ప్రస్తుత వ్యాపారానికి బదులుగా కాదు.',
     perMonth: '/నెల',
     yr1: '1వ సం. లాభం',
@@ -287,6 +344,7 @@ const COMPARE_COPY = {
     monthlyEmi: 'अनुमानित मासिक EMI',
     moneyLeftAfterStarting: 'शुरू करने के बाद बचा पैसा',
     emergencyReserveKept: 'आपातकालीन आरक्षित राशि (अनुमान)',
+    reserveAssumptionText: 'अनुमान: निवेश से पहले अपनी पूंजी का 25% (न्यूनतम ₹25,000) आपातकालीन आरक्षित राशि के रूप में सुरक्षित रखें।',
     additionOptionNote: 'केवल अतिरिक्त विकल्प के रूप में — आपके मौजूदा व्यापार को बदलने के लिए नहीं।',
     perMonth: '/माह',
     yr1: 'वर्ष 1 लाभ',
@@ -887,51 +945,15 @@ export function BusinessAdvisorScreen() {
     const startupRupees = Math.round(suggested.startup_cost_paise / 100);
     const marginRupees = Math.round((suggested.own_money_used_paise ?? suggested.margin_used_paise) / 100);
     const loanRupees = Math.round(suggested.loan_needed_paise / 100);
-    const monthlyEmiRupees = Math.round(suggested.monthly_emi_paise / 100);
-    const reservePaise = suggested.emergency_reserve_paise ?? businessComparison?.emergency_reserve_paise ?? 0;
     const totalMarginPaise = businessComparison?.margin_capital_paise ?? Math.round((profile.marginCapital || 0) * 100);
-    const moneyLeftPaise =
-      suggested.money_left_after_starting_paise ??
-      Math.max(0, totalMarginPaise - (suggested.own_money_used_paise ?? suggested.margin_used_paise));
-    const moneyLeftRupees = Math.round(moneyLeftPaise / 100);
-    const reserveRupees = Math.round(reservePaise / 100);
-    const reserveAssumptionNote =
-      suggested.reserve_assumption ??
-      businessComparison?.reserve_assumption ??
-      'Assumption: keep 25% of margin capital (min ₹25,000) as emergency reserve before investing.';
-
-    const lockPlanFiguresToComparison = (plan: UnifiedBusinessPlan): UnifiedBusinessPlan => {
-      const framingClause = businessComparison?.is_existing_business
-        ? ` As an addition or optional side-business (not a replacement for your ${businessComparison.requested_option?.name || selectedCategory}).`
-        : '';
-      const lockedNote =
-        `Locked comparison figures: Project Cost ₹${startupRupees.toLocaleString('en-IN')}, ` +
-        `Own Money Used ₹${marginRupees.toLocaleString('en-IN')}, ` +
-        `Loan Needed ₹${loanRupees.toLocaleString('en-IN')}, ` +
-        `Est. Monthly EMI ₹${monthlyEmiRupees.toLocaleString('en-IN')}/mo, ` +
-        `Money left after starting ₹${moneyLeftRupees.toLocaleString('en-IN')}, ` +
-        `Emergency reserve kept (assumption) ₹${reserveRupees.toLocaleString('en-IN')}.` +
-        framingClause;
-
-      return {
-        ...plan,
-        totalProjectCost: startupRupees,
-        promoterMargin: marginRupees,
-        promoterMarginPercent: startupRupees > 0 ? Math.round((marginRupees / startupRupees) * 100) : 0,
-        userAvailableCapital: Math.round(totalMarginPaise / 100),
-        marginShortfall: Math.max(0, startupRupees - marginRupees - loanRupees),
-        requestedLoanAmount: loanRupees,
-        monthlyEmi: monthlyEmiRupees,
-        quarterlyEmi: monthlyEmiRupees * 3,
-        interestRateAnnual: suggested.interest_rate_annual_percent,
-        tenureYears: Math.max(1, Math.round(suggested.tenure_months / 12)),
-        executiveSummary: `${plan.executiveSummary} ${lockedNote}`,
-        riskMitigations: [
-          `Emergency reserve kept (assumption): ₹${reserveRupees.toLocaleString('en-IN')} (${reserveAssumptionNote}). Money left after starting: ₹${moneyLeftRupees.toLocaleString('en-IN')}.`,
-          ...plan.riskMitigations,
-        ],
-      };
-    };
+    const comparisonResponse = businessComparison
+      ? {
+          ...businessComparison,
+          margin_capital_paise: totalMarginPaise,
+        }
+      : {
+          margin_capital_paise: totalMarginPaise,
+        };
 
     const payload: BusinessPlanRequest = {
       entrepreneurName: profile.name || user?.name || 'Entrepreneur',
@@ -961,7 +983,7 @@ export function BusinessAdvisorScreen() {
       const rawPlanData: UnifiedBusinessPlan = res.ok
         ? await res.json()
         : generateUnifiedBusinessPlan(payload);
-      const planData = lockPlanFiguresToComparison(rawPlanData);
+      const planData = applyComparisonCardToPlan(rawPlanData, suggested, comparisonResponse);
 
       setGeneratedSuggestedPlan({ plan: planData, option: suggested });
       exportPlanToPdf(planData, language);
@@ -971,19 +993,19 @@ export function BusinessAdvisorScreen() {
         {
           id: `biz-plan-yes-${Date.now()}`,
           role: 'assistant',
-          content: cmpCopy.acceptedChatMsg(suggested.name),
+          content: cmpCopy.acceptedChatMsg(localizeBusinessName(suggested.name, language)),
           timestamp: formatTime(Date.now()),
         },
       ]);
     } catch {
-      const fallback = lockPlanFiguresToComparison(generateUnifiedBusinessPlan(payload));
+      const fallback = applyComparisonCardToPlan(generateUnifiedBusinessPlan(payload), suggested, comparisonResponse);
       setGeneratedSuggestedPlan({ plan: fallback, option: suggested });
       setMessages((prev) => [
         ...prev,
         {
           id: `biz-plan-fallback-${Date.now()}`,
           role: 'assistant',
-          content: cmpCopy.fallbackChatMsg(suggested.name),
+          content: cmpCopy.fallbackChatMsg(localizeBusinessName(suggested.name, language)),
           timestamp: formatTime(Date.now()),
         },
       ]);
@@ -994,7 +1016,10 @@ export function BusinessAdvisorScreen() {
 
   // Decline suggested alternative -> keep user's original choice cleanly
   const handleDeclineSuggestedPlan = () => {
-    const originalName = businessComparison?.requested_option?.name || selectedCategory;
+    const originalName = localizeBusinessName(
+      businessComparison?.requested_option?.name || selectedCategory,
+      language
+    );
     setComparisonDecision('declined');
     setMessages((prev) => [
       ...prev,
@@ -1777,7 +1802,11 @@ export function BusinessAdvisorScreen() {
                     {/* Emergency reserve assumption summary */}
                     {businessComparison.reserve_assumption && (
                       <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-[10px] text-foreground flex flex-wrap items-center justify-between gap-2">
-                        <span>{businessComparison.reserve_assumption}</span>
+                        <span>
+                          {isTe || isHi
+                            ? cmpCopy.reserveAssumptionText
+                            : businessComparison.reserve_assumption}
+                        </span>
                         {typeof businessComparison.emergency_reserve_paise === 'number' && (
                           <span className="font-semibold">
                             {cmpCopy.emergencyReserveKept}: {formatPaiseInr(businessComparison.emergency_reserve_paise)}
@@ -1790,7 +1819,11 @@ export function BusinessAdvisorScreen() {
                     {businessComparison.alternative_beats_choice && businessComparison.recommendation_message && (
                       <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2.5">
                         <p className="text-xs text-foreground leading-relaxed font-medium">
-                          {businessComparison.recommendation_message}
+                          {buildLocalizedRecommendationMessage(
+                            businessComparison,
+                            language,
+                            cmpCopy.riskLevels
+                          )}
                         </p>
                         <p className="text-xs font-bold text-foreground">
                           {cmpCopy.followUpDefault}
@@ -1843,7 +1876,7 @@ export function BusinessAdvisorScreen() {
                                 <Download className="size-3" />
                                 <span>
                                   {cmpCopy.exportPdfPrefix ? `${cmpCopy.exportPdfPrefix} ` : ''}
-                                  {generatedSuggestedPlan.option.name} {cmpCopy.exportPdfSuffix}
+                                  {localizeBusinessName(generatedSuggestedPlan.option.name, language)} {cmpCopy.exportPdfSuffix}
                                 </span>
                               </Button>
                             )}
@@ -1873,7 +1906,7 @@ export function BusinessAdvisorScreen() {
                             <div className="flex items-start justify-between gap-1.5">
                               <div>
                                 <p className="font-bold text-foreground text-xs leading-tight">
-                                  #{idx + 1} {opt.name}
+                                  #{idx + 1} {localizeBusinessName(opt.name, language)}
                                 </p>
                                 <p className="text-[10px] text-muted-foreground mt-0.5">
                                   {opt.scale_label}

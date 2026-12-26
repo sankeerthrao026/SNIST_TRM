@@ -351,12 +351,102 @@ export const PDF_LABELS: Record<PdfLanguage, PdfLabels> = {
   },
 };
 
+export function sanitizePdfLatin(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/₹/g, 'Rs. ')
+    .replace(/Rs\.\s{2,}/g, 'Rs. ')
+    .replace(/[–—]/g, '-')
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/•/g, '*')
+    .replace(/→/g, '->')
+    .replace(/…/g, '...')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function formatSeparateSchemeNote(raw: string): string {
+  const clean = sanitizePdfLatin(raw).trim();
+  if (!clean) return '';
+  if (/^scheme option to check separately:/i.test(clean)) {
+    return clean;
+  }
+  return `Scheme option to check separately: ${clean} (verify current eligibility separately; figures above use the locked comparison estimate).`;
+}
+
+const BUSINESS_NAME_TRANSLATIONS: Record<string, { te: string; hi: string }> = {
+  'dairy farming': { te: 'డెయిరీ ఫార్మింగ్', hi: 'डेयरी फार्मिंग' },
+  'tailoring & garments': { te: 'టైలరింగ్ & వస్త్రాలు', hi: 'सिलाई और कपड़े' },
+  'rural grocery / kirana': { te: 'గ్రామీణ కిరాణా దుకాణం', hi: 'ग्रामीण किराना दुकान' },
+  'poultry farming': { te: 'పౌల్ట్రీ ఫార్మింగ్', hi: 'मुर्गी पालन (पोल्ट्री)' },
+  'handloom weaving': { te: 'చేనేత నేయడం', hi: 'हथकरघा बुनाई' },
+  'flour mill / mini rice mill': { te: 'పిండి మిల్లు / మినీ రైస్ మిల్లు', hi: 'आटा चक्की / मिनी राइस मिल' },
+};
+
+function localizePdfBusinessName(name: string, lang: PdfLanguage): string {
+  if (lang === 'en' || !name) return name;
+  const trimmed = name.trim();
+  const suffixMatch = trimmed.match(/^(.*?)(\s*\(Draft Plan\))$/i);
+  const baseName = (suffixMatch ? suffixMatch[1] : trimmed).trim();
+  const suffix = suffixMatch ? (lang === 'te' ? ' (డ్రాఫ్ట్ ప్లాన్)' : ' (ड्राफ्ट योजना)') : '';
+  const exact = BUSINESS_NAME_TRANSLATIONS[baseName.toLowerCase()];
+  if (exact) {
+    return `${exact[lang]}${suffix}`;
+  }
+  return name;
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function buildLocalizedSummaryText(plan: UnifiedBusinessPlan, lang: PdfLanguage): string {
+  if (lang === 'en') return plan.executiveSummary;
+  const businessLabel = localizePdfBusinessName(plan.enterpriseName.replace(/\s*\(Draft Plan\)\s*$/i, ''), lang);
+  const moneyLeft = (plan as any).moneyLeftAfterStarting;
+  const reserveKept = (plan as any).emergencyReserveKept;
+
+  if (lang === 'te') {
+    const parts = [
+      `${plan.location} ప్రాంతంలో ${businessLabel} కోసం డ్రాఫ్ట్ బిజినెస్ ప్లాన్ (ఊహాజనిత గణాంకాల ఆధారంగా, హామీ కాదు).`,
+      `మొత్తం ప్రాజెక్ట్ ఖర్చు: ₹${plan.totalProjectCost.toLocaleString('en-IN')}.`,
+      `సొంత పెట్టుబడి: ₹${plan.promoterMargin.toLocaleString('en-IN')} (${plan.promoterMarginPercent}%).`,
+      `అంచనా రుణం: ₹${plan.requestedLoanAmount.toLocaleString('en-IN')}.`,
+      `వడ్డీ రేటు: ${plan.interestRateAnnual.toFixed(1)}% వార్షికం.`,
+      `కాలపరిమితి: ${plan.tenureYears} సంవత్సరాలు.`,
+      `నెలవారీ EMI: ₹${plan.monthlyEmi.toLocaleString('en-IN')}/నెల.`,
+    ];
+    if (typeof moneyLeft === 'number') {
+      parts.push(`ప్రారంభించిన తర్వాత మిగిలే డబ్బు: ₹${moneyLeft.toLocaleString('en-IN')}.`);
+    }
+    if (typeof reserveKept === 'number' && reserveKept > 0) {
+      parts.push(`అత్యవసర నిధి (ఊహాజనిత అంచనా): ₹${reserveKept.toLocaleString('en-IN')}.`);
+    }
+    return parts.join(' ');
+  }
+
+  const parts = [
+    `${plan.location} में ${businessLabel} के लिए ड्राफ्ट व्यापार योजना (मानी गई संख्याओं के आधार पर, गारंटी नहीं)।`,
+    `कुल परियोजना लागत: ₹${plan.totalProjectCost.toLocaleString('en-IN')}।`,
+    `अपनी पूंजी: ₹${plan.promoterMargin.toLocaleString('en-IN')} (${plan.promoterMarginPercent}%)।`,
+    `अनुमानित ऋण: ₹${plan.requestedLoanAmount.toLocaleString('en-IN')}।`,
+    `ब्याज दर: ${plan.interestRateAnnual.toFixed(1)}% वार्षिक।`,
+    `अवधि: ${plan.tenureYears} वर्ष।`,
+    `मासिक EMI: ₹${plan.monthlyEmi.toLocaleString('en-IN')}/माह।`,
+  ];
+  if (typeof moneyLeft === 'number') {
+    parts.push(`शुरू करने के बाद बचा पैसा: ₹${moneyLeft.toLocaleString('en-IN')}।`);
+  }
+  if (typeof reserveKept === 'number' && reserveKept > 0) {
+    parts.push(`आपातकालीन आरक्षित राशि (अनुमान): ₹${reserveKept.toLocaleString('en-IN')}।`);
+  }
+  return parts.join(' ');
 }
 
 /**
@@ -457,11 +547,25 @@ export function buildPrintablePlanHtml(plan: UnifiedBusinessPlan, lang: PdfLangu
         </div>`
       : '';
 
+  const displayEnterpriseName = localizePdfBusinessName(plan.enterpriseName, lang);
+  const displayCategory = localizePdfBusinessName(plan.category, lang);
+  const localizedSummary = buildLocalizedSummaryText(plan, lang);
+  const rawSeparateScheme = (plan as any).schemeToCheckSeparately as string | undefined;
+  const separateSchemeHtml = rawSeparateScheme
+    ? `<div class="notice" style="background:#f8fafc;border-color:#cbd5e1;color:#334155;">${escapeHtml(
+        lang === 'te'
+          ? `విడిగా తనిఖీ చేయగల పథకం: ${rawSeparateScheme.replace(/^Scheme option to check separately:\s*/i, '').replace(/\s*\(.*\)\.?$/, '')} (అర్హతను బ్యాంక్‌తో విడిగా నిర్ధారించండి; పై గణాంకాలు పోలిక అంచనా ప్రకారమే ఉన్నాయి).`
+          : lang === 'hi'
+            ? `अलग से जांचने योग्य योजना: ${rawSeparateScheme.replace(/^Scheme option to check separately:\s*/i, '').replace(/\s*\(.*\)\.?$/, '')} (पात्रता बैंक से अलग से जांचें; ऊपर दिए आंकड़े तुलना अनुमान के अनुसार हैं)।`
+            : formatSeparateSchemeNote(rawSeparateScheme)
+      )}</div>`
+    : '';
+
   return `<!DOCTYPE html>
 <html lang="${lang}">
 <head>
   <meta charset="utf-8" />
-  <title>${escapeHtml(plan.enterpriseName)} - Business Plan</title>
+  <title>${escapeHtml(displayEnterpriseName)} - Business Plan</title>
   <style>
     body { font-family: ${fontFamily}; color: #1e293b; margin: 20px; line-height: 1.45; font-size: 12px; }
     .toolbar { display: flex; justify-content: space-between; align-items: center; background: #fef3c7; border: 1px solid #f59e0b; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; }
@@ -497,7 +601,7 @@ export function buildPrintablePlanHtml(plan: UnifiedBusinessPlan, lang: PdfLangu
   <div class="banner">
     <div>
       <div style="font-size:11px;font-weight:700;opacity:0.9;">${escapeHtml(L.bannerTitle)}</div>
-      <h1>${escapeHtml(plan.enterpriseName)}</h1>
+      <h1>${escapeHtml(displayEnterpriseName)}</h1>
     </div>
     <div class="meta">
       <div>${escapeHtml(L.generated)}: ${escapeHtml(plan.generatedDate)}</div>
@@ -514,14 +618,15 @@ export function buildPrintablePlanHtml(plan: UnifiedBusinessPlan, lang: PdfLangu
       <div><strong>${escapeHtml(L.applicantName)}:</strong> ${escapeHtml(plan.entrepreneurName)}</div>
       <div><strong>${escapeHtml(L.districtLocation)}:</strong> ${escapeHtml(plan.location)}</div>
       <div><strong>${escapeHtml(L.enterpriseStage)}:</strong> ${escapeHtml(plan.isNewEnterprise ? L.newGreenfield : L.expansionUnit)}</div>
-      <div><strong>${escapeHtml(L.enterpriseType)}:</strong> ${escapeHtml(plan.category)}</div>
+      <div><strong>${escapeHtml(L.enterpriseType)}:</strong> ${escapeHtml(displayCategory)}</div>
       <div><strong>${escapeHtml(L.socialCategory)}:</strong> ${escapeHtml(`${plan.socialCategory} (${plan.gender})`)}</div>
       <div><strong>${escapeHtml(L.statutoryStatus)}:</strong> ${escapeHtml(plan.hasUdyamRegistration ? L.udyamRegistered : L.udyamPending)}</div>
     </div>
   </div>
 
   <h2>${escapeHtml(L.section2)}</h2>
-  <p style="margin:0;">${escapeHtml(plan.executiveSummary)}</p>
+  <p style="margin:0;">${escapeHtml(localizedSummary)}</p>
+  ${separateSchemeHtml}
 
   <h2>${escapeHtml(L.section3)}</h2>
   <div class="grid-4">
@@ -619,6 +724,8 @@ export function generatePlanPdfDoc(
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 14;
+  const contentWidth = pageWidth - margin * 2;
+  const s = sanitizePdfLatin;
 
   // Colors
   const primaryColor: [number, number, number] = [15, 76, 58]; // Deep Forest Emerald
@@ -627,53 +734,95 @@ export function generatePlanPdfDoc(
   const cardBg: [number, number, number] = [248, 250, 252];
   const accentBorder: [number, number, number] = [226, 232, 240];
 
-  let currentY = 16;
+  let currentY = 14;
 
-  // Header Banner
+  // Header Banner (padded, non-overlapping left/right zones + dedicated scheme line)
+  const leftZoneWidth = 104;
+  const bannerPadX = 6;
+  const innerWidth = contentWidth - bannerPadX * 2;
+
+  doc.setFontSize(12.5);
+  doc.setFont('helvetica', 'bold');
+  const titleLines = doc.splitTextToSize(s(plan.enterpriseName.toUpperCase()), leftZoneWidth);
+
+  doc.setFontSize(7.5);
+  doc.setFont('helvetica', 'normal');
+  const schemeLines = doc.splitTextToSize(
+    s(`Scheme: ${plan.selectedSchemeName}`),
+    innerWidth
+  );
+
+  const bannerHeight = 16 + titleLines.length * 5.2 + schemeLines.length * 3.8 + 4;
   doc.setFillColor(...primaryColor);
-  doc.rect(margin, currentY, pageWidth - margin * 2, 24, 'F');
+  doc.rect(margin, currentY, contentWidth, bannerHeight, 'F');
 
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(10);
+  doc.setFontSize(7.5);
   doc.setFont('helvetica', 'bold');
-  doc.text('RURALCRED ADVISOR • BANK-READY CREDIT APPRAISAL MEMORANDUM', margin + 6, currentY + 7);
+  doc.text(
+    s('RURALCRED ADVISOR - CREDIT APPRAISAL MEMORANDUM'),
+    margin + bannerPadX,
+    currentY + 7
+  );
 
-  doc.setFontSize(14);
-  doc.text(plan.enterpriseName.toUpperCase(), margin + 6, currentY + 16);
-
-  doc.setFontSize(8);
+  doc.setFontSize(7.5);
   doc.setFont('helvetica', 'normal');
-  doc.text(`Generated: ${plan.generatedDate} • Confidential Banking Proposal`, pageWidth - margin - 6, currentY + 7, { align: 'right' });
-  doc.text(`Scheme: ${plan.selectedSchemeName}`, pageWidth - margin - 6, currentY + 16, { align: 'right' });
+  doc.text(
+    s(`Generated: ${plan.generatedDate}`),
+    pageWidth - margin - bannerPadX,
+    currentY + 7,
+    { align: 'right' }
+  );
 
-  currentY += 30;
+  doc.setFontSize(12.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text(titleLines, margin + bannerPadX, currentY + 14.5);
+
+  doc.setFontSize(7);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(220, 235, 228);
+  doc.text(
+    s('Confidential Banking Proposal'),
+    pageWidth - margin - bannerPadX,
+    currentY + 13.5,
+    { align: 'right' }
+  );
+
+  doc.setFontSize(7.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(255, 255, 255);
+  const schemeY = currentY + 15.5 + titleLines.length * 5.2;
+  doc.text(schemeLines, margin + bannerPadX, schemeY);
+
+  currentY += bannerHeight + 6;
 
   // Section 1: Entrepreneur & Enterprise Profile Card
   doc.setFillColor(...cardBg);
   doc.setDrawColor(...accentBorder);
-  doc.roundedRect(margin, currentY, pageWidth - margin * 2, 28, 2, 2, 'FD');
+  doc.roundedRect(margin, currentY, contentWidth, 28, 2, 2, 'FD');
 
   doc.setFontSize(9);
   doc.setTextColor(...slateDark);
   doc.setFont('helvetica', 'bold');
-  doc.text('1. APPLICANT & ENTERPRISE PROFILE', margin + 4, currentY + 6);
+  doc.text(s('1. APPLICANT & ENTERPRISE PROFILE'), margin + 4, currentY + 6);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8);
 
   const col1X = margin + 4;
-  const col2X = margin + 65;
-  const col3X = margin + 125;
+  const col2X = margin + 63;
+  const col3X = margin + 121;
+  const colW = 55;
 
-  doc.text(`Applicant Name: ${plan.entrepreneurName}`, col1X, currentY + 13);
-  doc.text(`Enterprise Type: ${plan.category}`, col1X, currentY + 20);
+  doc.text(doc.splitTextToSize(s(`Applicant Name: ${plan.entrepreneurName}`), colW)[0], col1X, currentY + 13);
+  doc.text(doc.splitTextToSize(s(`Enterprise Type: ${plan.category}`), colW)[0], col1X, currentY + 20);
 
-  doc.text(`District / Location: ${plan.location}`, col2X, currentY + 13);
-  doc.text(`Social Category: ${plan.socialCategory} (${plan.gender})`, col2X, currentY + 20);
+  doc.text(doc.splitTextToSize(s(`District / Location: ${plan.location}`), colW)[0], col2X, currentY + 13);
+  doc.text(doc.splitTextToSize(s(`Social Category: ${plan.socialCategory} (${plan.gender})`), colW)[0], col2X, currentY + 20);
 
-  doc.text(`Enterprise Stage: ${plan.isNewEnterprise ? 'New Greenfield Unit' : 'Expansion / Modernization'}`, col3X, currentY + 13);
+  doc.text(doc.splitTextToSize(s(`Stage: ${plan.isNewEnterprise ? 'New Greenfield Unit' : 'Expansion / Modernization'}`), colW)[0], col3X, currentY + 13);
   const udyamStatus = plan.hasUdyamRegistration ? 'Udyam MSME Registered' : 'Udyam Registration Pending';
-  doc.text(`Statutory Status: ${udyamStatus}`, col3X, currentY + 20);
+  doc.text(doc.splitTextToSize(s(`Status: ${udyamStatus}`), colW)[0], col3X, currentY + 20);
 
   currentY += 34;
 
@@ -681,22 +830,37 @@ export function generatePlanPdfDoc(
   doc.setFontSize(9);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(...primaryColor);
-  doc.text('2. PROJECT EXECUTIVE SUMMARY', margin, currentY);
-  currentY += 4;
+  doc.text(s('2. PROJECT EXECUTIVE SUMMARY'), margin, currentY);
+  currentY += 4.5;
 
   doc.setFontSize(8);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(...slateDark);
 
-  const splitSummary = doc.splitTextToSize(plan.executiveSummary, pageWidth - margin * 2);
+  const splitSummary = doc.splitTextToSize(s(plan.executiveSummary), contentWidth);
   doc.text(splitSummary, margin, currentY);
   currentY += splitSummary.length * 3.8 + 4;
+
+  const rawSeparateScheme = (plan as any).schemeToCheckSeparately as string | undefined;
+  if (rawSeparateScheme && rawSeparateScheme.trim()) {
+    const schemeNoteText = formatSeparateSchemeNote(rawSeparateScheme);
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'normal');
+    const schemeNoteLines = doc.splitTextToSize(schemeNoteText, contentWidth - 6);
+    const noteBoxHeight = Math.max(8, schemeNoteLines.length * 3.6 + 4);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(margin, currentY, contentWidth, noteBoxHeight, 1.5, 1.5, 'FD');
+    doc.setTextColor(51, 65, 85);
+    doc.text(schemeNoteLines, margin + 3, currentY + 4.8);
+    currentY += noteBoxHeight + 4;
+  }
 
   // Section 3: Financing Structure & Scheme Terms (Side-by-side metric boxes)
   doc.setFontSize(9);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(...primaryColor);
-  doc.text('3. FINANCING STRUCTURE & REPAYMENT TERMS', margin, currentY);
+  doc.text(s('3. FINANCING STRUCTURE & REPAYMENT TERMS'), margin, currentY);
   currentY += 4;
 
   const boxWidth = (pageWidth - margin * 2 - 9) / 4;
@@ -765,13 +929,13 @@ export function generatePlanPdfDoc(
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(146, 64, 14);
     doc.text(
-      `MARGIN SHORTFALL NOTICE: ${plan.selectedSchemeName} requires Rs. ${plan.promoterMargin.toLocaleString('en-IN')} (${plan.promoterMarginPercent}%),`,
+      s(`MARGIN SHORTFALL NOTICE: ${plan.selectedSchemeName} requires Rs. ${plan.promoterMargin.toLocaleString('en-IN')} (${plan.promoterMarginPercent}%),`),
       margin + 3,
       currentY + 5
     );
     doc.setFont('helvetica', 'normal');
     doc.text(
-      `while available capital is Rs. ${avail.toLocaleString('en-IN')}. Additional promoter margin to arrange: Rs. ${shortfall.toLocaleString('en-IN')}.`,
+      s(`while available capital is Rs. ${avail.toLocaleString('en-IN')}. Additional promoter margin to arrange: Rs. ${shortfall.toLocaleString('en-IN')}.`),
       margin + 3,
       currentY + 10
     );
@@ -782,7 +946,7 @@ export function generatePlanPdfDoc(
   doc.setFontSize(9);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(...primaryColor);
-  doc.text('4. CAPITAL OUTLAY ALLOCATION (CAPEX vs WORKING CAPITAL)', margin, currentY);
+  doc.text(s('4. CAPITAL OUTLAY ALLOCATION (CAPEX vs WORKING CAPITAL)'), margin, currentY);
   currentY += 2;
 
   autoTable(doc, {
@@ -790,7 +954,7 @@ export function generatePlanPdfDoc(
     margin: { left: margin, right: margin },
     head: [['Asset / Expenditure Allocation Item', 'Category', 'Amount (Rs.)', 'Share (%)']],
     body: plan.capitalAllocations.map((item) => [
-      item.item,
+      s(item.item),
       item.category === 'capex' ? 'Capital Assets (Capex)' : item.category === 'working_capital' ? 'Working Capital (Opex)' : 'Contingency / Licensing',
       `Rs. ${item.amount.toLocaleString('en-IN')}`,
       `${item.percentage}%`,
@@ -820,7 +984,7 @@ export function generatePlanPdfDoc(
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(...slateDark);
   const dscrText = doc.splitTextToSize(
-    `Benchmark: ${plan.dscr.benchmark}. Projected Annual Net Operating Income is Rs. ${plan.dscr.annualNetOperatingIncome.toLocaleString('en-IN')} against Rs. ${plan.dscr.annualDebtService.toLocaleString('en-IN')} annual debt service. ${plan.dscr.interpretation.slice(0, 140)}...`,
+    s(`Benchmark: ${plan.dscr.benchmark}. Projected Annual Net Operating Income is Rs. ${plan.dscr.annualNetOperatingIncome.toLocaleString('en-IN')} against Rs. ${plan.dscr.annualDebtService.toLocaleString('en-IN')} annual debt service. ${plan.dscr.interpretation.slice(0, 140)}...`),
     dscrBoxWidth - 8
   );
   doc.text(dscrText, margin + 4, currentY + 11);
@@ -834,13 +998,13 @@ export function generatePlanPdfDoc(
   doc.setFontSize(8);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(30, 64, 175);
-  doc.text(`6. SOVEREIGN COLLATERAL-FREE GUARANTEE`, gX + 4, currentY + 6);
+  doc.text(s('6. SOVEREIGN COLLATERAL-FREE GUARANTEE'), gX + 4, currentY + 6);
 
   doc.setFontSize(7);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(...slateDark);
   const gText = doc.splitTextToSize(
-    `Covered under ${plan.guaranteeInfo.guaranteeAgency} (${plan.guaranteeInfo.coveragePercent}% cover). Under RBI Master Directions, lending banks are strictly exempted from requiring personal collateral or third-party guarantee.`,
+    s(`Covered under ${plan.guaranteeInfo.guaranteeAgency} (${plan.guaranteeInfo.coveragePercent}% cover). Under RBI Master Directions, lending banks are strictly exempted from requiring personal collateral or third-party guarantee.`),
     dscrBoxWidth - 8
   );
   doc.text(gText, gX + 4, currentY + 11);
@@ -855,7 +1019,7 @@ export function generatePlanPdfDoc(
   doc.setFontSize(8);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(...slateMuted);
-  doc.text(`${plan.enterpriseName.toUpperCase()} • CREDIT APPRAISAL ANNEXURES`, margin, currentY);
+  doc.text(s(`${plan.enterpriseName.toUpperCase()} * CREDIT APPRAISAL ANNEXURES`), margin, currentY);
   doc.text(`Page 2 of 2`, pageWidth - margin, currentY, { align: 'right' });
   currentY += 6;
 
@@ -967,9 +1131,9 @@ export function generatePlanPdfDoc(
     margin: { left: margin, right: margin },
     head: [['Document / Statutory Requirement', 'Compliance Status', 'Verification Objective']],
     body: plan.documentChecklist.map((d) => [
-      d.name,
-      d.importance.toUpperCase(),
-      d.description,
+      s(d.name),
+      s(d.importance.toUpperCase()),
+      s(d.description),
     ]),
     headStyles: { fillColor: slateDark, fontSize: 7, fontStyle: 'bold' },
     bodyStyles: { fontSize: 6.8, textColor: slateDark },
@@ -1007,7 +1171,7 @@ export function generatePlanPdfDoc(
   const sigCol2 = margin + 110;
 
   doc.line(sigCol1, currentY + 22, sigCol1 + 60, currentY + 22);
-  doc.text(`Applicant Signature: ${plan.entrepreneurName}`, sigCol1, currentY + 26);
+  doc.text(s(`Applicant Signature: ${plan.entrepreneurName}`), sigCol1, currentY + 26);
 
   doc.line(sigCol2, currentY + 22, sigCol2 + 60, currentY + 22);
   doc.text('Branch Credit Manager Appraisal & Stamp', sigCol2, currentY + 26);
